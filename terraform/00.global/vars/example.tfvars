@@ -110,10 +110,12 @@ observability_configuration = {
 gitops_repo_url = "https://github.com/YOUR-ORG/REPLACE-WITH-YOUR-REPO.git"
 gitops_revision = "main"
 
-# Self-service workloads repo (optional). Leave empty (default) to keep models/,
-# teams/, scale-models/ in the SAME repo above (single-repo, simplest). Set to a
-# separate, tenant-owned repo for multi-team self-service — teams get write to
-# that repo only, never the platform repo. See workloads/models/README.md.
+# Workloads repo (optional). Leave empty (default) to keep models/, teams/,
+# scale-models/ in the SAME repo above (single-repo, simplest). Set to a
+# separate repo to keep model and team changes apart from the platform's own
+# code. Write access to it is OPERATOR access (a commit there deploys models and
+# sets every team's budget): do not give it to the teams that use the platform.
+# See workloads/models/README.md.
 # gitops_workloads_repo_url = "https://github.com/YOUR-ORG/ai-platform-workloads.git"
 
 # EC2 Capacity Blocks / Capacity Reservations (optional) — frontier GPU capacity.

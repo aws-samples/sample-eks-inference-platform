@@ -1,48 +1,54 @@
 #!/usr/bin/env python3
 """litellm-sync — the single owner of LiteLLM's model registry.
 
-Watches the serving-tier custom resources AND BedrockModels cluster-wide and
-keeps LiteLLM's model list in sync, so the master key never has to enter a
-workload namespace and models can be deployed into any namespace (e.g. per-team
-`team-*` namespaces):
+Watches the serving-tier custom resources and BedrockModels and keeps LiteLLM's
+model list in sync with them, so the LiteLLM master key is needed in one place
+only:
 
-  Serving tiers (kro.run/v1alpha1), each in ANY namespace:
+  Serving tiers (kro.run/v1alpha1):
     - vllmendpoints        -> api_base http://<name>-vllm.<ns>.svc.cluster.local:8000/v1
     - llmdendpoints        -> api_base http://<name>-epp.<ns>.svc.cluster.local:80/v1
     - llmddisaggendpoints  -> api_base http://<name>-epp.<ns>.svc.cluster.local:80/v1
 
-  Bedrock models (bedrock.ai-platform/v1alpha1), in ANY namespace:
+  Bedrock models (bedrock.ai-platform/v1alpha1):
     - bedrockmodels        -> native LiteLLM bedrock/ upstream (no api_base;
                               auth = the litellm pod's IRSA role)
 
+Which resources are registered. Only those in REGISTER_NAMESPACES (default:
+`inference`, the one namespace models are served from). A resource anywhere
+else is watched, so that a finalizer it still carries can be removed and a
+Warning Event can say why it is ignored, but it is never registered and it
+never changes or removes an entry.
+
+Whose entry is whose (sync_policy.py). LiteLLM's registry is shared and a model
+is called by its name, so an entry is tied to its resource by its id instead:
+the id is made from the resource's namespace, kind and name, and it is the
+primary key of LiteLLM's model table. The controller adds, replaces and deletes
+only the entry with the resource's own id. A resource that asks for a name
+another resource holds is refused (Warning Event `NameTaken`); a free name goes
+to the oldest resource that asks for it. Entries made by earlier versions (an id
+LiteLLM chose) are taken over by their resource: the owned entry is added first,
+then the old one is removed, so the model answers throughout.
+
 Lifecycle (finalizer-driven, self-healing):
 
-  1. WATCH each kind cluster-wide.
-  2. Live object WITHOUT our finalizer      -> PATCH to add it, then REGISTER the
-     model with LiteLLM (POST /model/new). LiteLLM alias = the CR name; upstream
-     served-model-name = spec.model.
-  3. Object WITH deletionTimestamp          -> DEREGISTER the model, then PATCH to
-     remove our finalizer so deletion can complete.
-  4. RECONCILE every RECONCILE_INTERVAL_SEC -> re-add finalizers, ensure every
-     live CR's model is registered (and collapse any duplicate rows), and
-     deregister orphaned DB-registered models whose CR no longer exists.
+  1. LIST every kind once, so the resources are known before the first decision.
+  2. WATCH each kind. Live resource -> add our finalizer, then make LiteLLM hold
+     exactly one entry for it with the resource's current settings.
+  3. Resource WITH deletionTimestamp -> remove its entry, then remove our
+     finalizer so deletion can complete.
+  4. RECONCILE every RECONCILE_INTERVAL_SEC (and right after an entry was
+     removed) -> repeat 2 and 3 for every resource, then sweep: an entry no live
+     resource stands behind is removed, but only when every kind could be listed
+     and the entry is still without a resource SWEEP_GRACE_SEC later. A kind
+     that fails to list therefore never costs its models their entries.
 
-Registration is idempotent, duplicate-safe, and serialized under a single lock
-(REGISTRY_LOCK) shared by the watch threads and the reconcile loop. It is
-*monotonic*: it only POSTs /model/new when the name has NO DB row, and otherwise
-only deletes extra rows (keep one, delete the rest). Never adding while a row
-exists means concurrent callers reading LiteLLM's eventually-consistent
-/model/info can only ever shrink the row count — so a model always converges to
-exactly one entry and can never accumulate duplicates. Deregistration deletes
-ALL rows for a name and only ever touches DB-registered models
-(model_info.db_model == True); a model is swept only when NO live CR still claims
-its name, so every CR-backed model — including Bedrock models enrolled via
-`platformctl new-model --source bedrock` — is protected. Any static config-file
-model in litellm.yaml (db_model == False) is excluded outright and never deleted.
+All registry changes are serialized under REGISTRY_LOCK. Only DB-registered
+models are ever touched (model_info.db_model == True); a static model of
+litellm.yaml is excluded outright.
 
-Single replica, no database. If killed mid-loop, the next start re-lists current
-state (watch is list-then-watch) and the reconcile loop repairs any drift. All
-config is via env vars (see deployment.yaml).
+Single replica, no state of its own: what it knows is rebuilt from Kubernetes
+and LiteLLM on every start. All config is via env vars (see deployment.yaml).
 """
 
 from __future__ import annotations
@@ -59,6 +65,33 @@ import urllib.request
 
 from kubernetes import client, config, watch  # type: ignore[import-untyped]
 from kubernetes.client.exceptions import ApiException  # type: ignore[import-untyped]
+
+from sync_params import (  # noqa: F401 - re-exported: tests and readers find them here
+    BEDROCK_KINDS,
+    COLD_START_ANSWER_SEC,
+    CR_VERSION,
+    KIND_GROUP,
+    KIND_NAME,
+    KINDS,
+    SERVING_GROUP,
+    _litellm_params_for,
+    _model_alias,
+    _params_drifted,
+    _spec,
+)
+from sync_policy import (  # noqa: F401 - re-exported, as above
+    BEDROCK_ENDPOINT_PATTERN,
+    Claim,
+    Registration,
+    bedrock_endpoint_allowed,
+    bedrock_spec_problem,
+    is_owned_id,
+    owned_id,
+    parse_namespaces,
+    plan_registration,
+    plan_removal,
+    plan_sweep,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -78,6 +111,9 @@ FINALIZER = os.environ.get("FINALIZER", "litellm.ai-platform/deregister")
 RECONCILE_INTERVAL_SEC = int(os.environ.get("RECONCILE_INTERVAL_SEC", "600"))
 HTTP_TIMEOUT_SEC = int(os.environ.get("HTTP_TIMEOUT_SEC", "15"))
 WATCH_TIMEOUT_SEC = int(os.environ.get("WATCH_TIMEOUT_SEC", "300"))
+# Limit for one Kubernetes list, patch or Event call. They run while the
+# registry lock is held, so a call that never returned would stop the controller.
+K8S_TIMEOUT_SEC = int(os.environ.get("K8S_TIMEOUT_SEC", "30"))
 
 # The LiteLLM Deployment litellm-sync restarts after removing the last DB model
 # (see _restart_litellm). RBAC: a Role in its namespace, defined with LiteLLM.
@@ -85,48 +121,43 @@ LITELLM_NAMESPACE = os.environ.get("LITELLM_NAMESPACE", "ai-platform")
 LITELLM_DEPLOYMENT = os.environ.get("LITELLM_DEPLOYMENT", "litellm")
 RESTART_ANNOTATION = "litellm.ai-platform/restarted-at"
 
-CR_VERSION = "v1alpha1"
-
-# Serving tiers (KRO, group kro.run): registered as an in-cluster,
-# OpenAI-compatible upstream. Value = how to build each one's LiteLLM api_base
-# from the CR name + namespace. All cluster-wide.
-#   vLLM (simple):     the model-server Service, port 8000
-#   llm-d / disagg:    the llm-d Endpoint-Picker (EPP) Service, port 80
-SERVING_GROUP = "kro.run"
-SERVING_KINDS = {
-    "vllmendpoints": "http://{name}-vllm.{ns}.svc.cluster.local:8000/v1",
-    "llmdendpoints": "http://{name}-epp.{ns}.svc.cluster.local:80/v1",
-    "llmddisaggendpoints": "http://{name}-epp.{ns}.svc.cluster.local:80/v1",
-}
-
-# Bedrock models (plain CRD, group bedrock.ai-platform): registered as a native
-# LiteLLM Bedrock upstream (model: bedrock/<id>, NO api_base — auth at call time
-# is the litellm pod's IRSA role). Authored by
-# `platformctl new-model --source bedrock`. Same finalizer/register/reconcile
-# lifecycle as the serving tiers; only the emitted litellm_params differ.
-BEDROCK_GROUP = "bedrock.ai-platform"
-BEDROCK_KINDS = {"bedrockmodels"}
-
-# Every watched CR kind -> its API group. One watch thread per kind.
-KIND_GROUP = {
-    **{plural: SERVING_GROUP for plural in SERVING_KINDS},
-    **{plural: BEDROCK_GROUP for plural in BEDROCK_KINDS},
-}
-KINDS = list(KIND_GROUP)   # stable iteration order for watch threads + reconcile
+# Namespaces whose resources are registered (comma separated).
+REGISTER_NAMESPACES = parse_namespaces(os.environ.get("REGISTER_NAMESPACES", ""))
+# How long an entry must have been without a resource before the sweep removes it.
+SWEEP_GRACE_SEC = int(os.environ.get("SWEEP_GRACE_SEC", str(RECONCILE_INTERVAL_SEC)))
+# A Warning Event for the same resource and reason is repeated at most this often.
+WARN_REPEAT_SEC = 3600
+# Pause between two reconcile passes that were asked for in a row.
+RECONCILE_MIN_GAP_SEC = 5
+# Field of an entry's model_info that names its resource, for people reading the
+# LiteLLM UI. Decisions use the entry's id only.
+OWNER_FIELD = "sync_owner"
 
 stop_event = threading.Event()
+# Set to run a reconcile pass now: after an entry was removed, a resource that
+# was refused its name may be entitled to it.
+_reconcile_now = threading.Event()
 
-# Serializes ALL LiteLLM registry mutations (register/deregister). The watch
-# threads (one per kind) and the reconcile thread can otherwise call into the
-# registry concurrently for the same model; without this lock two callers can
-# both observe "not registered" and each POST /model/new, creating duplicate DB
-# rows for one CR (the symptom: a model showing up 2-3× in the LiteLLM UI).
-REGISTRY_LOCK = threading.Lock()
+# Serializes ALL LiteLLM registry changes and the state below. The watch threads
+# (one per kind) and the reconcile thread would otherwise decide on the same
+# model at the same time. Re-entrant: a decision reads the state it guards.
+REGISTRY_LOCK = threading.RLock()
+
+# State, rebuilt from Kubernetes and LiteLLM after a restart. Each is replaced
+# by a new object under REGISTRY_LOCK, never changed in place.
+_claims: dict[str, Claim] = {}                      # owner -> live resource that may be registered
+_sweep_seen: dict[str, float] = {}                  # entry id -> when it was first seen without a resource
+_warned: dict[tuple[str, str, str], float] = {}     # (resource, reason, message) -> when last reported
+
+
+def _now() -> float:
+    return time.monotonic()
 
 
 def _stop(*_: object) -> None:
     log.info("shutdown requested")
     stop_event.set()
+    _reconcile_now.set()
 
 
 # ---------------------------------------------------------------------------
@@ -214,122 +245,77 @@ def list_db_model_ids() -> dict[str, list[tuple[str, dict]]] | None:
     return result
 
 
-# litellm_params keys this controller sets and can meaningfully diff. api_key is
-# deliberately excluded: LiteLLM redacts it in /model/info, so comparing it would
-# always report drift and churn.
-_DRIFT_KEYS = ("model", "api_base", "aws_bedrock_runtime_endpoint",
-               "input_cost_per_token", "output_cost_per_token")
-# Keys set only for some models (scale-to-zero llm-d models, see
-# _cold_start_params). For these an absent key means "not set": LiteLLM echoes a
-# litellm_param it holds and omits an unset one (exclude_none), so a model
-# turned to or from scale to zero must count as drift even though one side has
-# no key. Compared as numbers (the DB may hand them back as strings).
-_OPTIONAL_DRIFT_KEYS = ("timeout", "num_retries")
-
-# A request to a scale-to-zero llm-d model may wait in the llm-d router while
-# the model starts (spec.coldStartTimeoutSeconds). LiteLLM's global
-# request_timeout (120 s) would cut it and its 5 retries would start the wait
-# again, so such a model gets its own timeout (the hold plus time to answer)
-# and one retry.
-COLD_START_ANSWER_SEC = 120
-COLD_START_NUM_RETRIES = 1
+def _live_claims() -> tuple[Claim, ...]:
+    with REGISTRY_LOCK:
+        return tuple(_claims.values())
 
 
-def _params_drifted(current: dict, desired: dict) -> bool:
-    """True when a param the CR now specifies differs from what LiteLLM has.
-
-    Conservative by design so it can never churn: a key that LiteLLM does NOT
-    echo back in `current` is treated as "can't compare -> not drift" (so if a
-    given LiteLLM build omits e.g. cost fields from /model/info, that edit simply
-    isn't hot-applied — the pre-existing documented behavior — rather than
-    re-registering every reconcile). Only a key present in BOTH and differing
-    counts. Costs compared with a small relative tolerance; other keys exact.
-    """
-    current = current or {}
-    for k in _OPTIONAL_DRIFT_KEYS:
-        dv, cv = desired.get(k), current.get(k)
-        if dv is None and cv is None:
-            continue
-        try:
-            if dv is None or cv is None or float(cv) != float(dv):
-                return True
-        except (TypeError, ValueError):
-            if str(cv) != str(dv):
-                return True
-    for k in _DRIFT_KEYS:
-        if k not in desired or k not in current:
-            continue
-        dv, cv = desired[k], current[k]
-        if k in ("input_cost_per_token", "output_cost_per_token"):
-            try:
-                if abs(float(cv) - float(dv)) > abs(float(dv)) * 1e-6 + 1e-15:
-                    return True
-            except (TypeError, ValueError):
-                if str(cv) != str(dv):
-                    return True
-        elif cv != dv:
-            return True
-    return False
+def _remember(claim: Claim) -> None:
+    global _claims
+    with REGISTRY_LOCK:
+        _claims = {**_claims, claim.owner: claim}
 
 
-def register_model(name: str, litellm_params: dict) -> bool:
-    """Ensure `name` is registered exactly once in LiteLLM. Duplicate-safe.
+def _forget(owner: str) -> None:
+    global _claims
+    with REGISTRY_LOCK:
+        _claims = {k: v for k, v in _claims.items() if k != owner}
 
-    `litellm_params` is the provider-specific block (an in-cluster openai/ + api_base
-    for the serving tiers, or a native bedrock/ upstream for BedrockModels).
 
-    Held under REGISTRY_LOCK so a concurrent watch + reconcile can't both add the
-    same model. It is *near-monotonic*: with unchanged params it only ADDS when
-    there is no DB row for the name and otherwise only REMOVES extra rows (keep
-    the first, delete the rest); the sole exception is a real params change, which
-    re-registers the one kept row (see "Param drift" below).
+def _replace_kind(plural: str, claims: list[Claim]) -> None:
+    """Make `claims` everything that is known of one kind."""
+    global _claims
+    with REGISTRY_LOCK:
+        others = {k: v for k, v in _claims.items() if v.plural != plural}
+        _claims = {**others, **{c.owner: c for c in claims}}
 
-    That monotonicity is what makes it robust against LiteLLM's eventually-
-    consistent /model/info: an earlier delete-all-then-add design could act on a
-    stale read (see fewer rows than really exist, delete those, add one) and so
-    *grow* duplicates under startup churn. Because this version never adds while a
-    row is present EXCEPT to apply a real params change, repeated passes with
-    unchanged params can only shrink the row count — so it always converges to
-    exactly one.
 
-    Param drift: when a row already exists but the CR's litellm_params have
-    changed (e.g. an edited Bedrock price/endpoint), we re-register (delete the
-    kept row + add with the new params) under the lock so LiteLLM reflects the
-    edit. Drift is detected conservatively (see _params_drifted) — it can only
-    trigger on a genuine change, never on steady state — so this does not
-    reintroduce churn.
+def _add_model_row(claim: Claim, litellm_params: dict) -> bool:
+    """Add the resource's entry under its own id. The id is the table's primary
+    key, so LiteLLM cannot hold two entries for one resource, whatever a stale
+    /model/info answer made us believe."""
+    resp = _litellm_request("POST", "/model/new", {
+        "model_name": claim.alias,
+        "litellm_params": litellm_params,
+        "model_info": {"id": claim.row_id, OWNER_FIELD: claim.owner},
+    })
+    return resp is not None
+
+
+def register_model(claim: Claim, litellm_params: dict) -> Registration | None:
+    """Make LiteLLM hold exactly one entry for a live resource, with its current
+    settings. Returns what was decided and done, or None when it could not be
+    completed (LiteLLM unreachable, a call failed) and must be tried again.
+
+    The decision is plan_registration's: keep, add, replace (the resource's
+    settings or alias changed) or refuse (another resource has the name). An
+    entry of an earlier version under the same name is removed only after the
+    owned entry is in place; if the add fails, the old entry keeps serving.
     """
     with REGISTRY_LOCK:
         db_models = list_db_model_ids()
         if db_models is None:
-            return False
-        rows = db_models.get(name, [])
-        if rows:
-            keep_id, keep_params = rows[0]
-            for extra_id, _ in rows[1:]:
-                _delete_model_row(extra_id)
-            if len(rows) > 1:
-                log.info("register %s: removed %d duplicate DB row(s)", name, len(rows) - 1)
-            if _params_drifted(keep_params, litellm_params):
-                # CR spec changed — re-register so the edit takes effect. Rare (an
-                # apply), so delete+add here can't churn on steady state.
-                _delete_model_row(keep_id)
-                resp = _litellm_request("POST", "/model/new", {
-                    "model_name": name,
-                    "litellm_params": litellm_params,
-                })
-                if resp is None:
-                    return False
-                log.info("re-registered model %s — CR litellm_params changed", name)
-            return True
-        resp = _litellm_request("POST", "/model/new", {
-            "model_name": name,
-            "litellm_params": litellm_params,
-        })
-        if resp is None:
-            return False
-        log.info("registered model %s (%s)", name, litellm_params.get("model"))
-        return True
+            return None
+        plan = plan_registration(claim, db_models, _live_claims(),
+                                 lambda current: _params_drifted(current, litellm_params))
+        for model_id in plan.remove_first:
+            if not _delete_model_row(model_id):
+                return None
+        if plan.action == "refuse":
+            if plan.remove_first:
+                _after_removal(db_models, plan.remove_first, f"{claim.owner} (name taken)")
+            return plan
+        if plan.action in ("add", "replace"):
+            if not _add_model_row(claim, litellm_params):
+                return None
+            log.info("%s model %s for %s (%s)", "registered" if plan.action == "add" else "re-registered",
+                     claim.alias, claim.owner, litellm_params.get("model"))
+        for model_id in plan.remove_after:
+            _delete_model_row(model_id)
+        if plan.remove_after:
+            log.info("model %s: removed %d entr%s of an earlier version", claim.alias,
+                     len(plan.remove_after), "y" if len(plan.remove_after) == 1 else "ies")
+        return plan
 
 
 def _restart_litellm(reason: str) -> bool:
@@ -354,31 +340,44 @@ def _restart_litellm(reason: str) -> bool:
         return False
 
 
-def deregister_model(name: str) -> bool:
-    """Delete ALL DB-registered rows for a model by display name. Idempotent.
+def _after_removal(db_models: dict, removed: tuple[str, ...], what: str) -> None:
+    """Follow-up once entries are gone: restart LiteLLM if none is left (see
+    _restart_litellm), and have the reconcile loop look again now."""
+    remaining = {mid for rows in db_models.values() for mid, _ in rows} - set(removed)
+    if not remaining:
+        _restart_litellm(f"{what} was the last DB model; replicas do not evict it on their own")
+    _reconcile_now.set()
 
-    Removes every row sharing the name (not just one) so a model that was
-    accidentally registered multiple times is fully removed. Held under
-    REGISTRY_LOCK to stay consistent with register_model.
+
+def _remove_rows(db_models: dict, ids: tuple[str, ...], what: str) -> bool:
+    ok = True
+    for model_id in ids:
+        if not _delete_model_row(model_id):
+            ok = False
+    if ok:
+        log.info("removed %d registry entr%s: %s", len(ids), "y" if len(ids) == 1 else "ies", what)
+        _after_removal(db_models, ids, what)
+    return ok
+
+
+def deregister_model(claim: Claim, include_unowned: bool = True) -> bool:
+    """Remove what LiteLLM holds for a resource. Idempotent.
+
+    That is the entry with the resource's own id. With `include_unowned` (a
+    resource that may be registered) also entries of an earlier version under
+    its name, unless another live resource claims that name. A resource that may
+    not be registered is passed include_unowned=False and can therefore never
+    remove an entry it does not own.
     """
     with REGISTRY_LOCK:
         db_models = list_db_model_ids()
         if db_models is None:
-            log.warning("deregister %s: LiteLLM unreachable — will retry on reconcile", name)
+            log.warning("deregister %s: LiteLLM unreachable — will retry on reconcile", claim.owner)
             return False
-        rows = db_models.get(name, [])
-        if not rows:
-            log.info("deregister %s: not a DB-registered model (already gone or static) — skipping", name)
+        ids = plan_removal(claim, db_models, _live_claims(), include_unowned)
+        if not ids:
             return True
-        ok = True
-        for model_id, _ in rows:
-            if not _delete_model_row(model_id):
-                ok = False
-        if ok:
-            log.info("deregistered model %s (%d row(s)) from LiteLLM", name, len(rows))
-            if set(db_models) == {name}:
-                _restart_litellm(f"{name} was the last DB model; replicas do not evict it on their own")
-        return ok
+        return _remove_rows(db_models, ids, f"{claim.alias} ({claim.owner})")
 
 
 # ---------------------------------------------------------------------------
@@ -393,122 +392,146 @@ def _has_deletion_timestamp(obj: dict) -> bool:
     return bool((obj.get("metadata") or {}).get("deletionTimestamp"))
 
 
-def _api_base(plural: str, name: str, ns: str) -> str:
-    return SERVING_KINDS[plural].format(name=name, ns=ns)
-
-
-def _spec(obj: dict) -> dict:
-    return obj.get("spec") or {}
-
-
-def _model_alias(plural: str, obj: dict) -> str:
-    """The LiteLLM model_name (alias) for a CR. Serving tiers use the CR name; a
-    BedrockModel may override it via spec.modelName (default: the CR name).
-    This is the name registered in LiteLLM and tracked by the reconcile sweep."""
-    name = (obj.get("metadata") or {}).get("name", "")
-    if plural in BEDROCK_KINDS:
-        return _spec(obj).get("modelName") or name
-    return name
-
-
-def _litellm_params_for(plural: str, obj: dict) -> dict | None:
-    """Build the LiteLLM litellm_params for a CR, or None if it isn't ready to
-    register (no spec.model)."""
-    spec = _spec(obj)
-    model = spec.get("model")
-    if not model:
-        return None
-    if plural in BEDROCK_KINDS:
-        # Native Bedrock upstream: no api_base/api_key (auth = the litellm pod's
-        # IRSA role). spec.model already carries the "bedrock/<id>" provider
-        # string with the region/partition-correct invocation id.
-        params: dict = {"model": model}
-        endpoint = spec.get("bedrockEndpoint")
-        if endpoint:
-            params["aws_bedrock_runtime_endpoint"] = endpoint
-        name = (obj.get("metadata") or {}).get("name", "")
-        for cr_key, ll_key in (("inputCostPerToken", "input_cost_per_token"),
-                               ("outputCostPerToken", "output_cost_per_token")):
-            val = spec.get(cr_key)
-            if val in (None, ""):
-                continue
-            try:
-                params[ll_key] = float(val)
-            except (TypeError, ValueError):
-                log.warning("bedrockmodel %s: ignoring non-numeric %s=%r", name, cr_key, val)
-        return params
-    # Serving tiers: in-cluster OpenAI-compatible upstream.
-    meta = obj.get("metadata") or {}
-    return {
-        "model": f"openai/{model}",
-        "api_base": _api_base(plural, meta.get("name", ""), meta.get("namespace", "")),
-        "api_key": "no-key",
-        **_cold_start_params(plural, spec),
-    }
-
-
-def _cold_start_params(plural: str, spec: dict) -> dict:
-    """timeout/num_retries for an llm-d model that scales to zero (minReplicas 0),
-    else nothing. The CRD fills the defaults, so the fields are normally present;
-    the fallbacks match the LLMDEndpoint schema defaults."""
-    if plural != "llmdendpoints":
-        return {}
-    try:
-        if int(spec.get("minReplicas", 1)) != 0:
-            return {}
-        hold = int(spec.get("coldStartTimeoutSeconds", 600))
-    except (TypeError, ValueError):
-        return {}
-    return {"timeout": hold + COLD_START_ANSWER_SEC, "num_retries": COLD_START_NUM_RETRIES}
-
-
 def _patch_finalizers(custom: client.CustomObjectsApi, plural: str, ns: str, name: str,
                       finalizers: list[str]) -> bool:
     patch = {"metadata": {"finalizers": finalizers}}
     try:
         custom.patch_namespaced_custom_object(
             group=KIND_GROUP[plural], version=CR_VERSION, namespace=ns,
-            plural=plural, name=name, body=patch,
+            plural=plural, name=name, body=patch, _request_timeout=K8S_TIMEOUT_SEC,
         )
         return True
     except ApiException as e:
         if e.status == 404:  # deleted out from under us — nothing to patch
             return True
         log.warning("patch finalizers on %s/%s (%s) failed: %s", ns, name, plural, e)
-        return False
+    except Exception as e:  # noqa: BLE001 — a timeout: tried again on the next event or pass
+        log.warning("patch finalizers on %s/%s (%s) failed: %s", ns, name, plural, e)
+    return False
 
 
-def process(custom: client.CustomObjectsApi, plural: str, obj: dict) -> None:
-    """Route one CR (serving tier or BedrockModel) to the right handler."""
+def _emit_event(plural: str, meta: dict, reason: str, message: str) -> None:
+    """Write a Warning Event on the resource. Best effort: the decision it
+    reports has been taken either way."""
+    ns = meta.get("namespace", "")
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    body = {
+        "metadata": {"generateName": "litellm-sync-", "namespace": ns},
+        "involvedObject": {
+            "apiVersion": f"{KIND_GROUP[plural]}/{CR_VERSION}", "kind": KIND_NAME[plural],
+            "name": meta.get("name", ""), "namespace": ns, "uid": meta.get("uid", ""),
+        },
+        "type": "Warning", "reason": reason, "message": message,
+        "source": {"component": "litellm-sync"},
+        "firstTimestamp": stamp, "lastTimestamp": stamp, "count": 1,
+    }
+    try:
+        client.CoreV1Api().create_namespaced_event(ns, body, _request_timeout=K8S_TIMEOUT_SEC)
+    except Exception as e:  # noqa: BLE001 — reporting must never stop the controller
+        log.warning("could not write Event %s on %s/%s: %s", reason, ns, meta.get("name"), e)
+
+
+def _warn(plural: str, meta: dict, reason: str, message: str) -> None:
+    """Log and report why a resource is not registered, once per WARN_REPEAT_SEC."""
+    global _warned
+    ns, name = meta.get("namespace", ""), meta.get("name", "")
+    key = (str(meta.get("uid") or f"{ns}/{plural}/{name}"), reason, message)
+    now = _now()
+    with REGISTRY_LOCK:
+        last = _warned.get(key)
+        if last is not None and now - last < WARN_REPEAT_SEC:
+            return
+        _warned = {**{k: v for k, v in _warned.items() if now - v < WARN_REPEAT_SEC}, key: now}
+    log.warning("%s/%s (%s): %s — %s", ns, name, plural, reason, message)
+    _emit_event(plural, meta, reason, message)
+
+
+def _claim_for(plural: str, obj: dict) -> Claim:
+    meta = obj.get("metadata") or {}
+    return Claim(namespace=meta.get("namespace", ""), plural=plural, name=meta.get("name", ""),
+                 alias=_model_alias(plural, obj), created=str(meta.get("creationTimestamp") or ""),
+                 uid=str(meta.get("uid") or ""))
+
+
+def _standing(plural: str, obj: dict, event_type: str = "") -> tuple[str, str]:
+    """Why a resource is not to be registered: (reason, message), or ("", "")
+    when it is. `Gone` and `NotReady` are states, the others are refusals."""
+    meta = obj.get("metadata") or {}
+    if event_type == "DELETED" or _has_deletion_timestamp(obj):
+        return ("Gone", "")
+    if meta.get("namespace", "") not in REGISTER_NAMESPACES:
+        return ("NamespaceNotAllowed", "models are registered from the namespace(s) "
+                f"{', '.join(sorted(REGISTER_NAMESPACES))} only; this resource is ignored")
+    if not _spec(obj).get("model"):
+        return ("NotReady", "")
+    if plural in BEDROCK_KINDS:
+        return bedrock_spec_problem(_spec(obj)) or ("", "")
+    return ("", "")
+
+
+def _release(custom: client.CustomObjectsApi, plural: str, obj: dict, claim: Claim,
+             include_unowned: bool) -> None:
+    """Remove what LiteLLM holds for a resource, then let go of our finalizer.
+    The finalizer stays until LiteLLM confirms, so a failed call is retried on
+    the next event or reconcile pass."""
+    if not deregister_model(claim, include_unowned=include_unowned):
+        log.warning("keeping finalizer on %s until deregistration succeeds", claim.owner)
+        return
+    current = _finalizers(obj)
+    if FINALIZER not in current:
+        return
+    remaining = [f for f in current if f != FINALIZER]
+    if _patch_finalizers(custom, plural, claim.namespace, claim.name, remaining):
+        log.info("removed finalizer from %s", claim.owner)
+
+
+def process(custom: client.CustomObjectsApi, plural: str, obj: dict, event_type: str = "") -> None:
+    """Bring LiteLLM in line with one resource (serving tier or BedrockModel).
+
+    One resource at a time, under the registry lock: the watch threads and the
+    reconcile pass then never decide on half of each other's work."""
+    with REGISTRY_LOCK:
+        _process(custom, plural, obj, event_type)
+
+
+def _process(custom: client.CustomObjectsApi, plural: str, obj: dict, event_type: str) -> None:
     meta = obj.get("metadata") or {}
     name = meta.get("name")
     ns = meta.get("namespace", "")
     if not name:
         return
-    alias = _model_alias(plural, obj)
+    claim = _claim_for(plural, obj)
+    reason, message = _standing(plural, obj, event_type)
 
-    if _has_deletion_timestamp(obj):
-        current = _finalizers(obj)
-        if FINALIZER not in current:
-            return
-        # Deregister first; only drop the finalizer once LiteLLM confirms, else
-        # retry on the next event / reconcile.
-        if not deregister_model(alias):
-            log.warning("keeping finalizer on %s/%s until deregistration succeeds", ns, name)
-            return
-        remaining = [f for f in current if f != FINALIZER]
-        if _patch_finalizers(custom, plural, ns, name, remaining):
-            log.info("removed finalizer from %s/%s — deletion can proceed", ns, name)
+    if reason in ("Gone", "NamespaceNotAllowed"):
+        _forget(claim.owner)
+        if reason != "Gone":
+            _warn(plural, meta, reason, message)
+        # Only a resource that may be registered speaks for entries of an
+        # earlier version under its name.
+        _release(custom, plural, obj, claim, include_unowned=ns in REGISTER_NAMESPACES)
         return
 
-    # Live object: ensure finalizer, then register.
+    # Live resource in a registered namespace: keep our finalizer on it.
     current = _finalizers(obj)
     if FINALIZER not in current:
         if _patch_finalizers(custom, plural, ns, name, current + [FINALIZER]):
             log.info("added finalizer to %s/%s", ns, name)
-    params = _litellm_params_for(plural, obj)
-    if params:
-        register_model(alias, params)
+
+    if reason == "NotReady":
+        _forget(claim.owner)
+        return
+    if reason:
+        # A spec that must not be served holds no entry and no name.
+        _forget(claim.owner)
+        _warn(plural, meta, reason, message)
+        deregister_model(claim)
+        return
+
+    _remember(claim)
+    plan = register_model(claim, _litellm_params_for(plural, obj) or {})
+    if plan is not None and plan.action == "refuse":
+        _warn(plural, meta, "NameTaken", f"{plan.message}; this resource is not registered")
 
 
 # ---------------------------------------------------------------------------
@@ -532,7 +555,7 @@ def watch_kind(plural: str) -> None:
                 obj = event.get("object")
                 if not isinstance(obj, dict) or "metadata" not in obj:
                     continue  # 410 Gone / status object — let the loop re-list
-                process(custom, plural, obj)
+                process(custom, plural, obj, str(event.get("type") or ""))
         except ApiException as e:
             # 404 = CRD not installed (e.g. the llm-d kinds before the
             # inference-gateway app has synced its GIE CRDs). Back off quietly; don't spin.
@@ -550,47 +573,89 @@ def watch_kind(plural: str) -> None:
 # Reconcile loop (backstop for missed events / controller downtime)
 # ---------------------------------------------------------------------------
 
-def reconcile_once(custom: client.CustomObjectsApi) -> None:
-    """Repair finalizer/registration drift and sweep orphaned DB-registered models."""
-    live_names: set[str] = set()
-    any_kind_listed = False
-    for plural in KINDS:
-        try:
-            items = custom.list_cluster_custom_object(
-                group=KIND_GROUP[plural], version=CR_VERSION, plural=plural,
-            ).get("items", [])
-        except ApiException as e:
-            if e.status != 404:
-                log.warning("reconcile: list %s failed: %s", plural, e)
-            continue
-        any_kind_listed = True
-        for obj in items:
-            live_names.add(_model_alias(plural, obj))
-            process(custom, plural, obj)
+def _list_kind(custom: client.CustomObjectsApi, plural: str) -> list | None:
+    """Every resource of one kind. [] when the kind is not installed (404: it
+    then has no resources); None when the list failed and nothing is known."""
+    try:
+        return custom.list_cluster_custom_object(
+            group=KIND_GROUP[plural], version=CR_VERSION, plural=plural,
+            _request_timeout=K8S_TIMEOUT_SEC,
+        ).get("items", [])
+    except ApiException as e:
+        if e.status == 404:
+            return []
+        log.warning("reconcile: list %s failed: %s", plural, e)
+    except Exception as e:  # noqa: BLE001 — a timeout or a dropped connection is "not listed" too
+        log.warning("reconcile: list %s failed: %s", plural, e)
+    return None
 
-    # Sweep orphaned DB models only if we successfully listed at least one kind
-    # (otherwise a transient API error could wrongly deregister everything).
-    if not any_kind_listed:
-        return
-    db_models = list_db_model_ids()
-    if db_models is None:
-        return
-    for name in db_models:
-        if name not in live_names:
-            log.info("reconcile: orphaned model %s has no serving CR — deregistering", name)
-            deregister_model(name)
+
+def _refresh_claims(custom: client.CustomObjectsApi) -> tuple[dict[str, list], bool]:
+    """List every kind and renew what is known of each kind that listed.
+    Returns the resources per listed kind, and whether every kind listed.
+    Under the lock, so a watch event cannot be lost between list and renewal."""
+    listed: dict[str, list] = {}
+    with REGISTRY_LOCK:
+        for plural in KINDS:
+            items = _list_kind(custom, plural)
+            if items is None:
+                continue        # keep what is known of this kind
+            listed = {**listed, plural: items}
+            _replace_kind(plural, [_claim_for(plural, o) for o in items if _standing(plural, o) == ("", "")])
+    return listed, len(listed) == len(KINDS)
+
+
+def _sweep() -> None:
+    """Remove entries no live resource stands behind, once they have been so
+    for SWEEP_GRACE_SEC. Call only when every kind was listed."""
+    global _sweep_seen
+    with REGISTRY_LOCK:
+        db_models = list_db_model_ids()
+        if db_models is None:
+            return
+        candidates = plan_sweep(db_models, _live_claims())
+        now = _now()
+        seen = {mid: _sweep_seen.get(mid, now) for mid in candidates}
+        for mid in seen:
+            if mid not in _sweep_seen:
+                log.info("reconcile: model %s (entry %s) has no resource — removed if still so in %ds",
+                         candidates[mid], mid, SWEEP_GRACE_SEC)
+        due = tuple(mid for mid, first in seen.items() if now - first >= SWEEP_GRACE_SEC)
+        removed = bool(due) and _remove_rows(
+            db_models, due, "no resource: " + ", ".join(sorted({candidates[mid] for mid in due})))
+        _sweep_seen = {mid: first for mid, first in seen.items() if not (removed and mid in due)}
+
+
+def reconcile_once(custom: client.CustomObjectsApi) -> None:
+    """Repair finalizers and registrations, then sweep entries without a resource.
+
+    The whole pass holds the registry lock. A watch event for a resource the
+    pass has listed then waits until the pass is over: handled in between, a
+    deletion would be undone when the pass reached its older copy of the
+    resource. Every call inside has a time limit, so the wait is bounded."""
+    with REGISTRY_LOCK:
+        listed, complete = _refresh_claims(custom)
+        for plural, items in listed.items():
+            for obj in items:
+                process(custom, plural, obj)
+        if not complete:
+            # Sweeping on a partial view would remove the entries of every model
+            # of the kind that did not list.
+            log.warning("reconcile: not every kind could be listed — entries without a resource are left alone")
+            return
+        _sweep()
 
 
 def reconcile_loop() -> None:
     while not stop_event.is_set():
+        _reconcile_now.clear()
         try:
             reconcile_once(client.CustomObjectsApi())
         except Exception as e:  # noqa: BLE001
             log.warning("reconcile error: %s", e)
-        for _ in range(RECONCILE_INTERVAL_SEC):
-            if stop_event.is_set():
-                return
-            time.sleep(1)
+        if stop_event.wait(RECONCILE_MIN_GAP_SEC):
+            return
+        _reconcile_now.wait(timeout=RECONCILE_INTERVAL_SEC)
 
 
 # ---------------------------------------------------------------------------
@@ -652,13 +717,22 @@ def main() -> int:
     signal.signal(signal.SIGINT, _stop)
 
     threading.Thread(target=_health_server, daemon=True).start()
+    # Know every live resource before the first registration: a free name goes
+    # to the oldest resource that asks for it, not to the watch that starts first.
+    while not stop_event.is_set():
+        _, complete = _refresh_claims(client.CustomObjectsApi())
+        if complete:
+            break
+        log.warning("startup: not every kind could be listed — retrying")
+        stop_event.wait(RECONCILE_MIN_GAP_SEC)
     for plural in KINDS:
         threading.Thread(target=watch_kind, args=(plural,), daemon=True, name=f"watch-{plural}").start()
     threading.Thread(target=reconcile_loop, daemon=True, name="reconcile").start()
 
     log.info(
-        "litellm-sync started: kinds=%s finalizer=%s litellm=%s reconcile=%ds",
-        ",".join(KINDS), FINALIZER, LITELLM_BASE_URL, RECONCILE_INTERVAL_SEC,
+        "litellm-sync started: kinds=%s namespaces=%s finalizer=%s litellm=%s reconcile=%ds",
+        ",".join(KINDS), ",".join(sorted(REGISTER_NAMESPACES)), FINALIZER, LITELLM_BASE_URL,
+        RECONCILE_INTERVAL_SEC,
     )
 
     while not stop_event.is_set():

@@ -14,14 +14,14 @@ import re
 
 # Repo-relative roots.
 WORKLOADS_ROOT = "workloads"
-MODELS_ROOT = "workloads/models"             # VLLMEndpoint tree: inference/ + team-*/
+MODELS_ROOT = "workloads/models"             # VLLMEndpoint tree: inference/
 SCALE_MODELS_DIR = "workloads/scale-models"  # LLMDEndpoint / LLMDDisaggEndpoint (flat)
 
 # Where `--deploy` writes each kind's manifest. VLLMEndpoints default to the
 # platform-shared `inference` namespace directory; the llm-d tiers live flat in
-# scale-models. Team-scoped vLLM models live under workloads/models/team-<name>/
-# and are placed manually — `--undeploy` still finds them via the recursive
-# search in find_model_files().
+# scale-models. Argo CD syncs workloads/models/inference/ only; `--undeploy`
+# still searches the whole models tree, so a file placed elsewhere by hand can
+# be removed with it.
 KIND_DIR = {
     "VLLMEndpoint": f"{MODELS_ROOT}/inference",
     "LLMDEndpoint": SCALE_MODELS_DIR,
@@ -73,9 +73,8 @@ def find_model_files(root: str, name: str) -> list[str]:
     """Repo-relative paths of every ``<name>.yaml`` under the models tree and the
     scale-models dir.
 
-    Recursive under MODELS_ROOT so it finds both the platform-default
-    ``inference/`` placement AND team ``team-<name>/`` placements; flat for
-    scale-models. Caller MUST validate `name` with is_valid_model_name first.
+    Recursive under MODELS_ROOT so it finds the ``inference/`` placement and a
+    file placed in another subdirectory by hand; flat for scale-models. Caller MUST validate `name` with is_valid_model_name first.
     """
     matches: list[str] = []
     flat = os.path.join(SCALE_MODELS_DIR, f"{name}.yaml")

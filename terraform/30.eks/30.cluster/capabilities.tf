@@ -339,11 +339,14 @@ resource "aws_iam_role_policy" "inference_worker_s3_cache" {
     Version = "2012-10-17"
     Statement = [
       {
-        # HF weight cache. The serving initContainers only read it; Put/Delete
-        # are granted too, but no container in this repository uses them.
-        Sid      = "HfCacheReadWrite"
+        # HF weight cache, READ only. Every model pod runs as this role and
+        # every model start trusts what the cache holds for its model id, so a
+        # pod that could write here could replace the weights another model
+        # loads. Nothing in this repository writes the cache from a pod; fill
+        # it with your own credentials (aws s3 sync ... s3://<bucket>/hf/<id>/).
+        Sid      = "HfCacheReadOnly"
         Effect   = "Allow"
-        Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+        Action   = ["s3:GetObject"]
         Resource = "${aws_s3_bucket.model_cache[0].arn}/hf/*"
       },
       {

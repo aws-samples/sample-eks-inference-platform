@@ -147,7 +147,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "printing the snippet).")
     p.add_argument("--undeploy", metavar="NAME", default=None,
                    help="Delete the model's <NAME>.yaml (found recursively under "
-                        "workloads/models/ — inference/ or team-*/ — or in "
+                        "workloads/models/ or in "
                         "workloads/scale-models/) and git commit + push so ArgoCD "
                         "removes the model (and LiteLLM deregisters it). Operates on "
                         "the file by name — no model lookup; the positional model arg "

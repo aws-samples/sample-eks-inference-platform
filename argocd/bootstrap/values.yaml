@@ -12,8 +12,9 @@
 # set the repo URL in tfvars; Terraform threads it to every ApplicationSet.
 repoURL: https://github.com/YOUR-ORG/YOUR-REPO.git
 revision: main
-# Where the self-service workloads live (models/, teams/, scale-models/). Empty
-# = same repo as the platform (repoURL). Point this at a separate, tenant-owned
-# workloads repo for multi-team self-service (teams get write to that repo only,
-# never to the platform repo). See workloads/models/README.md.
+# Where the workloads live (models/, teams/, scale-models/). Empty = same repo
+# as the platform (repoURL). Point this at a separate repo to keep model and
+# team changes apart from the platform's own code. Write access to it is
+# operator access: do not give it to the teams that use the platform. See
+# workloads/models/README.md.
 workloadsRepoURL: ""

@@ -1,23 +1,25 @@
-# Workloads — self-service model + team deployment (Helm-templated app-of-apps).
+# Workloads — model + team deployment by commit (Helm-templated app-of-apps).
 #
 # The repo URL is injected ONCE by Terraform via Helm values
 # (.Values.workloadsRepoURL, defaulting to .Values.repoURL) — see
 # argocd/bootstrap/values.yaml. Point var.gitops_workloads_repo_url at a
-# separate, tenant-owned repo for multi-team self-service, so teams get write
-# access to the workloads repo ONLY, never to the platform repo. Default: the
-# platform repo itself (single-repo, simplest).
+# separate repo to keep day-to-day model and team changes apart from the
+# platform's own code. Default: the platform repo itself (single-repo, simplest).
+#
+# Write access to the workloads repo is operator access: a commit there deploys
+# models (GPU nodes, Bedrock spend) and sets every team's budget and quota. The
+# projects in templates/projects.yaml limit WHAT each directory can create and
+# WHERE; they do not separate two people who can commit to the same directory.
 #
 # Two ApplicationSets:
-#   workloads-models — a GIT DIRECTORY generator over `workloads/models/*/`.
-#     Each subdirectory is a TARGET NAMESPACE: the VLLMEndpoint YAMLs inside it
-#     deploy into a namespace named after the directory. Name a team's directory
-#     after its AITeam namespace (`team-<name>`) so its models land in that
-#     team's quota + RBAC + scoped key; platform-default models go in
-#     `workloads/models/inference/`. CreateNamespace is deliberately OFF — the
-#     namespace must already exist (its AITeam creates it, with quota), so a
-#     stray model commit can't spin up an unquota'd namespace.
+#   workloads-models — `workloads/models/inference/` -> the `models-inference`
+#     Application -> the `inference` namespace, the one namespace models are
+#     served from. A git DIRECTORY generator pinned to that one directory, so
+#     the Application keeps the name and namespace it has always had.
+#     CreateNamespace is deliberately OFF — Terraform creates `inference`.
 #   workloads — a list generator for team onboarding (AITeam -> ai-platform) and
-#     the llm-d scale / disaggregation models (-> inference).
+#     the llm-d scale / disaggregation models (-> inference), each under the
+#     project that allows exactly its kinds.
 {{- $wr := .Values.workloadsRepoURL | default .Values.repoURL }}
 {{- $rev := .Values.revision }}
 ---
@@ -33,7 +35,10 @@ spec:
         repoURL: {{ $wr }}
         revision: {{ $rev }}
         directories:
-          - path: workloads/models/*
+          # One directory, not `workloads/models/*`: models are served from the
+          # `inference` namespace only, and a sibling directory must not become
+          # an Application for some other namespace.
+          - path: workloads/models/inference
   template:
     metadata:
       name: '{{`models-{{.path.basename}}`}}'
@@ -42,9 +47,8 @@ spec:
         app.kubernetes.io/part-of: ai-platform
         tier: workloads
     spec:
-      # Restricted project (templates/projects.yaml): KRO kinds only, serving
-      # namespaces only, no cluster-scoped resources — enforces the tenant
-      # boundary that repo write access alone does not.
+      # Restricted project (templates/projects.yaml): model kinds only, the
+      # `inference` namespace only, no cluster-scoped resources.
       project: ai-platform-workloads
       source:
         repoURL: {{ $wr }}
@@ -54,16 +58,16 @@ spec:
           recurse: true
       destination:
         name: local-cluster
-        # The directory name IS the target namespace (team-<name>, or inference
-        # for platform defaults). Model CRs omit metadata.namespace and inherit it.
+        # The directory name IS the target namespace (`inference`). Model CRs
+        # omit metadata.namespace and inherit it.
         namespace: '{{`{{.path.basename}}`}}'
       syncPolicy:
         automated:
           prune: true
           selfHeal: true
         syncOptions:
-          # No CreateNamespace: the target namespace must pre-exist (created by
-          # its AITeam, with quota + RBAC). Onboard the team before its models.
+          # No CreateNamespace: `inference` is created by Terraform, with the
+          # service account and ConfigMap the model pods need.
           - ServerSideApply=true
           - ServerSideDiff=true
 ---
@@ -80,9 +84,11 @@ spec:
           - name: teams
             path: workloads/teams
             namespace: ai-platform
+            project: ai-platform-teams
           - name: scale-models
             path: workloads/scale-models
             namespace: inference
+            project: ai-platform-workloads
   template:
     metadata:
       name: '{{`{{.name}}`}}'
@@ -91,10 +97,10 @@ spec:
         app.kubernetes.io/part-of: ai-platform
         tier: workloads
     spec:
-      # Restricted project (templates/projects.yaml): KRO kinds only, serving
-      # namespaces only, no cluster-scoped resources — enforces the tenant
-      # boundary that repo write access alone does not.
-      project: ai-platform-workloads
+      # Restricted project per directory (templates/projects.yaml): teams may
+      # only create AITeams in `ai-platform`, scale-models only model kinds in
+      # `inference`; neither any cluster-scoped resource.
+      project: '{{`{{.project}}`}}'
       source:
         repoURL: {{ $wr }}
         targetRevision: {{ $rev }}

@@ -315,7 +315,7 @@ It's scoped to EKS **managed addons only**; the other components (LiteLLM, Open 
 Langfuse, etc.) are pinned, and move with the platform's releases (see [Upgrading](#upgrading)). Enable it by setting the `ADDON_RECONCILER_*`
 repo variables (see the workflow header).
 
-**Team self-service (GitOps).** Onboard a team with an `AITeam` YAML in
+**Teams (GitOps).** Onboard a team with an `AITeam` YAML in
 `workloads/teams/` - it creates a `team-<name>` namespace with a GPU quota, RBAC,
 namespace isolation (a default-deny **ingress** NetworkPolicy - only same-team and
 platform namespaces can reach in), and a scoped LiteLLM key (budget + rpm/tpm).
@@ -327,12 +327,24 @@ LiteLLM team and API keys are revoked 15 to 30 minutes later (the team must be
 missing on two checks in a row, so a brief gap during an upgrade cannot revoke keys).
 The team then
 calls the models served from the shared `inference` namespace with its own key;
-`--models` limits which ones it may use. Serving a model inside a team's own
+`--models` limits which ones it may use. Pods in a team namespace cannot reach the
+model servers directly, only through LiteLLM with the team's key (a NetworkPolicy
+on `inference` admits every namespace except the team namespaces). Serving a model inside a team's own
 namespace is **not supported in this release**: the serving pods need a service
-account and a ConfigMap that exist only in `inference`. By default workloads live
-in this repo; for real multi-team self-service point `gitops_workloads_repo_url` at
-a separate, tenant-owned repo so teams get write access to the workloads repo only,
-never the platform repo. See [`workloads/models/README.md`](workloads/models/README.md).
+account and a ConfigMap that exist only in `inference`.
+
+**Who may change what.** Write access to the workloads repository is operator
+access. A commit there deploys models (GPU nodes, Bedrock spend) and sets every
+team's budget and quota, and the platform does not tell apart two people who can
+commit to it. Teams use the platform with their API key; an operator deploys the
+models they need. What the platform does enforce for every commit: models are
+created in `inference` only and teams in `ai-platform` only, nothing cluster-wide
+can be created, a model's registry entry belongs to the one resource it was made
+for (a second resource with the same name is refused), and a Bedrock model can
+only point at an AWS Bedrock endpoint. By default workloads live in this repo;
+point `gitops_workloads_repo_url` at a separate repo to keep day-to-day model and
+team changes apart from the platform's own code. See
+[`workloads/models/README.md`](workloads/models/README.md).
 
 **Single sign-on, per-user cost & budgets.** SSO ships enabled (`enable_sso`,
 default on): Terraform stands up an **Amazon Cognito** user pool with a hosted login

@@ -1,0 +1,19 @@
+{
+  "version": "v2026.12.1",
+  "previous": "v2026.12.0",
+  "kubernetes": {
+    "supported": [
+      "1.36",
+      "1.37"
+    ],
+    "recommended": "1.37"
+  },
+  "required_tfvars": [],
+  "manual_steps": [
+    "Models are registered from the 'inference' namespace only. A BedrockModel (or any model resource) in another namespace stops answering 10 to 20 minutes after the upgrade: move its file to workloads/models/inference/. Directories under workloads/models/ other than inference/ are no longer synced by Argo CD. See what was ignored with: kubectl get events -A --field-selector reason=NamespaceNotAllowed",
+    "A model name is held by one resource. If two resources asked for the same name (for example a VLLMEndpoint and an LLMDEndpoint called the same), the older one keeps it and the other is no longer registered: kubectl get events -A --field-selector reason=NameTaken. Rename or remove one of them.",
+    "A BedrockModel must use the Bedrock provider (model: bedrock/...) and, if it sets bedrockEndpoint, an AWS Bedrock runtime endpoint (https://bedrock-runtime.<region>.<AWS DNS suffix>, or an interface VPC endpoint of the service). Any other is no longer registered (Events EndpointNotAllowed / ProviderNotAllowed).",
+    "Pods in a team namespace can no longer connect to the model servers in 'inference' directly; they call models through LiteLLM with the team's key. Model pods can no longer write the S3 weight cache (nothing in the platform did); fill it with your own credentials."
+  ],
+  "acknowledged_replacements": []
+}

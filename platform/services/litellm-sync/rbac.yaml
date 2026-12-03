@@ -1,11 +1,13 @@
 # RBAC for litellm-sync.
 #
-# The controller now owns registration + deregistration for all three serving
-# tiers across ALL namespaces (models can be deployed into per-team `team-*`
-# namespaces), so it needs a ClusterRole (not a namespaced Role). It only reads
-# the serving CRs and patches their finalizers — no other access. The LiteLLM
-# master key is injected as an env var (secretKeyRef in deployment.yaml), so no
-# Secret API access is needed, and the master key never leaves this namespace.
+# The controller registers resources of the `inference` namespace only, but it
+# watches every namespace: a resource elsewhere may still carry the finalizer an
+# earlier version put on it (which must be removed, or the resource and its
+# namespace could never be deleted), and it gets a Warning Event saying why it
+# is ignored. Hence a ClusterRole. It reads the serving CRs, patches their
+# finalizers and writes Events — no other access. The LiteLLM master key is
+# injected as an env var (secretKeyRef in deployment.yaml), so no Secret API
+# access is needed.
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -28,6 +30,11 @@ rules:
     # Bedrock models enrolled via `platformctl new-model --source bedrock` — same
     # observe + finalizer-patch access as the serving tiers.
     verbs: ["get", "list", "watch", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["events"]
+    # A Warning Event on a resource that is not registered (wrong namespace, a
+    # model name another resource holds, a spec that must not be served).
+    verbs: ["create", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

@@ -5,41 +5,57 @@ Deploy a model with GitOps: add a `VLLMEndpoint` YAML and `git push`. ArgoCD
 a GPU node, loads the model on vLLM, and registers it with the LiteLLM gateway
 (centrally, via `litellm-sync`). Removal is `git rm`.
 
-## Directory = namespace
+## One directory, one namespace
 
-`workloads/models/<namespace>/` — **each subdirectory is the target namespace**
-the models inside it deploy into:
-
-- `workloads/models/inference/` — the models of the platform (the `inference`
-  namespace). **This is the only namespace that can serve models in this release.**
-- `workloads/models/team-<name>/` — reserved for a team's own models. Argo CD
-  already maps the directory to the team's namespace, but a model placed there
-  does not start yet: its pods need the `inference-worker` service account and the
-  `platform-config` ConfigMap, which exist only in `inference`. Until that is
-  added, serve the model from `inference/` and give the team access to it with
-  `./platformctl onboard-team <name> --models <model>`.
+Models live in `workloads/models/inference/` and deploy into the `inference`
+namespace, the one namespace models are served from (their pods need the
+`inference-worker` service account and the `platform-config` ConfigMap, which
+exist only there). Argo CD syncs that directory and no other under
+`workloads/models/`, and `litellm-sync` registers models of the `inference`
+namespace only.
 
 Do **not** set `metadata.namespace` in the model YAML — it inherits the
 directory's namespace. Copy `TEMPLATE.yaml.example` into `workloads/models/inference/`,
 e.g. `workloads/models/inference/qwen3-3b.yaml`.
 
+A team does not deploy models itself. An operator deploys the model here and
+gives the team access to it with `./platformctl onboard-team <name> --models <model>`.
+
+## Model names
+
+A model is called by its name on the `/v1` API, so a name belongs to one
+resource: the `VLLMEndpoint`, `LLMDEndpoint` or `LLMDDisaggEndpoint` of that name,
+or the `BedrockModel` whose `spec.modelName` (or name) it is. A second resource
+that asks for a name already held is not registered and gets a Warning Event
+(`kubectl describe` it: reason `NameTaken`); the first one keeps answering.
+Rename or remove one of the two.
+
 For the scale / disaggregation tiers, use `workloads/scale-models/`
 (`LLMDEndpoint` / `LLMDDisaggEndpoint`).
 
-## Separate workloads repo (multi-team)
+## Separate workloads repo
 
-By default, models live in this repo. For real multi-team self-service, point
-`var.gitops_workloads_repo_url` at a separate, tenant-owned repo: teams get write
-access to the **workloads repo only** — never the platform repo. The
-directory-per-namespace convention above is unchanged. `./platformctl new-model
---deploy` and `onboard-team --deploy` commit to this checkout, so with a separate
-workloads repo you copy the printed manifest there yourself.
+By default, models live in this repo. Point `var.gitops_workloads_repo_url` at a
+separate repo to keep day-to-day model and team changes apart from the
+platform's own code: people who deploy models then need no write access to the
+platform repo. The layout above is unchanged. `./platformctl new-model --deploy`
+and `onboard-team --deploy` commit to this checkout, so with a separate workloads
+repo you copy the printed manifest there yourself.
+
+**Write access to the workloads repo is operator access.** A commit there starts
+GPU nodes, enrols Bedrock models billed to the platform's account, and sets every
+team's budget and quota. Argo CD limits what a commit can create (model kinds in
+`inference`, `AITeam` in `ai-platform`, nothing cluster-wide), but nothing in the
+platform separates two people who can commit to the same directory. If you need
+that, use your git host's review rules (branch protection, required reviewers).
 
 ## Bedrock — self-service enrollment (no GPUs)
 
 Amazon Bedrock models are enrolled with `./platformctl new-model --source bedrock
 <model> --deploy`, which commits a `BedrockModel` CR (no GPUs, no serving pod) and
-litellm-sync registers it on the `/v1` API. Nothing ships by default — list what's
+litellm-sync registers it on the `/v1` API. The CR must use the Bedrock provider
+(`model: bedrock/...`) and, if it sets `bedrockEndpoint`, an AWS Bedrock runtime
+endpoint; anything else is refused. Nothing ships by default — list what's
 invokable in your region/partition with `--source bedrock --list-available-models`.
 To serve any open-source model instead, point a `VLLMEndpoint` at a HuggingFace
 model ID — including a model you've fine-tuned and pushed to HF (private repos need

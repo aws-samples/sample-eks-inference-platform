@@ -31,7 +31,12 @@ def sync():
     saved = {k: sys.modules.get(k) for k in ("kubernetes", "kubernetes.client", "kubernetes.client.exceptions")}
     sys.modules.update({"kubernetes": k8s, "kubernetes.client": k8s.client, "kubernetes.client.exceptions": exc})
     try:
-        path = os.path.join(REPO_ROOT, "platform/services/litellm-sync/scripts/litellm_sync.py")
+        # The controller imports its sibling modules, as it does in the pod
+        # (the scripts directory is the first entry of sys.path there).
+        scripts = os.path.join(REPO_ROOT, "platform/services/litellm-sync/scripts")
+        if scripts not in sys.path:
+            sys.path.insert(0, scripts)
+        path = os.path.join(scripts, "litellm_sync.py")
         spec = importlib.util.spec_from_file_location("litellm_sync_under_test", path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
@@ -89,21 +94,26 @@ class TestRestartAfterLastModel:
         monkeypatch.setattr(sync, "list_db_model_ids", lambda: db_models)
         monkeypatch.setattr(sync, "_delete_model_row", lambda _id: True)
         monkeypatch.setattr(sync, "_restart_litellm", lambda reason: restarts.append(reason) or True)
+        monkeypatch.setattr(sync, "_claims", {})
         return restarts
+
+    @staticmethod
+    def _claim(sync, name):
+        return sync.Claim(namespace="inference", plural="vllmendpoints", name=name, alias=name)
 
     def test_last_model_triggers_restart(self, sync, monkeypatch):
         restarts = self._setup(sync, monkeypatch, {"only": [("id-1", {})]})
-        assert sync.deregister_model("only") is True
+        assert sync.deregister_model(self._claim(sync, "only")) is True
         assert len(restarts) == 1 and "only" in restarts[0]
 
     def test_other_models_left_no_restart(self, sync, monkeypatch):
         restarts = self._setup(sync, monkeypatch, {"a": [("id-1", {})], "b": [("id-2", {})]})
-        assert sync.deregister_model("a") is True
+        assert sync.deregister_model(self._claim(sync, "a")) is True
         assert restarts == []
 
     def test_already_gone_no_restart(self, sync, monkeypatch):
         restarts = self._setup(sync, monkeypatch, {"b": [("id-2", {})]})
-        assert sync.deregister_model("a") is True
+        assert sync.deregister_model(self._claim(sync, "a")) is True
         assert restarts == []
 
     def test_restart_patches_only_the_template_annotation(self, sync, monkeypatch):

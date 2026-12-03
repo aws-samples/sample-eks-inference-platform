@@ -452,18 +452,12 @@ spec:
             - Budget:     $${schema.spec.maxBudget} / ${schema.spec.budgetDuration}
             - Rate limit: ${string(schema.spec.rpmLimit)} rpm, ${string(schema.spec.tpmLimit)} tpm
 
-            ## Deploy your own model (GitOps)
+            ## Models
 
-            Commit a VLLMEndpoint YAML under your team's models directory and push:
-
-              workloads/models/team-${schema.spec.teamName}/<model>.yaml
-
-            The directory name is your namespace — the model deploys into
-            team-${schema.spec.teamName} (this team's GPU quota, RBAC, and scoped
-            key). Do NOT set metadata.namespace in the YAML. Copy
-            workloads/models/TEMPLATE.yaml.example as a starting point; see
-            workloads/models/README.md. For the llm-d scale/disaggregation tiers,
-            use workloads/scale-models/.
+            Your key may call the models listed above. Models are served by the
+            platform (namespace `inference`) and deployed by its operators with
+            `./platformctl new-model`; ask them for a model you need, or for
+            access to one that is already there.
 
             ## Access
 

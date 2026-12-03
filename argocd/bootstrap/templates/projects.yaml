@@ -1,24 +1,47 @@
-# AppProjects — the ENFORCED trust boundary for GitOps.
+# AppProjects — what a commit to the workloads repo can create, and where.
 #
-# `ai-platform-workloads` is the project every self-service workload Application
-# runs under. It turns the git-write boundary (teams get write access to the
-# workloads repo ONLY — see workloads.yaml / values.yaml) into an ENFORCED
-# boundary rather than a documented convention: even with write access to the
-# workloads repo, a commit can only
-#   - create the four KRO endpoint/team kinds (VLLMEndpoint, LLMDEndpoint,
-#     LLMDDisaggEndpoint, AITeam),
-#   - in the platform serving namespaces (ai-platform, inference, team-*),
-#   - and NO cluster-scoped resources at all.
-# A malicious or mistaken commit of a ClusterRoleBinding, a privileged
-# DaemonSet, a raw Pod, or a Secret in kube-system is REFUSED by ArgoCD, not
-# applied. (Before this, both workloads ApplicationSets ran under the built-in
-# `default` project, which permits any kind in any namespace — so repo write was
-# effectively cluster-admin via ArgoCD.)
+# Every workload Application runs under one of two projects, one per kind of
+# directory. A project allows exactly the kinds that belong in its directory,
+# in exactly one namespace, and NO cluster-scoped resource:
+#
+#   ai-platform-workloads   workloads/models/inference, workloads/scale-models
+#                           -> VLLMEndpoint, LLMDEndpoint, LLMDDisaggEndpoint,
+#                              BedrockModel   in `inference`
+#   ai-platform-teams       workloads/teams
+#                           -> AITeam         in `ai-platform`
+#
+# So a commit of a ClusterRoleBinding, a privileged DaemonSet, a raw Pod or a
+# Secret is REFUSED by Argo CD, and so is a kind in the wrong place: an AITeam
+# (a namespace, a quota, a budget, an API key) next to the models, or a model in
+# `ai-platform`. One project used to allow all five kinds in `ai-platform`,
+# `inference` and every `team-*` namespace alike.
+#
+# What the projects do NOT do: tell apart two people who can commit to the same
+# directory. Write access to the workloads repo is operator access (see
+# workloads.yaml and the README).
 #
 # The platform ApplicationSet deliberately stays on the built-in `default`
 # project: those manifests live in the platform repo (maintainer-controlled,
 # same trust boundary as the cluster itself) and legitimately span many kinds
 # and namespaces.
+#
+# sync-wave -1: a project exists before the ApplicationSets (wave 0) point an
+# Application at it. On an upgrade the `teams` Application moves from
+# ai-platform-workloads to ai-platform-teams; an Application whose project does
+# not exist yet reports an error and syncs nothing until it does.
+#
+# Destinations are matched BOTH ways, because the two ways Argo CD can run name
+# the cluster differently:
+#   - self-managed Argo CD canonicalizes the in-cluster destination to the
+#     server URL https://kubernetes.default.svc, so `name: local-cluster` would
+#     never match;
+#   - EKS-managed Argo CD (managed capabilities) registers it as the NAMED
+#     cluster `local-cluster` with another server URL, so the URL never matches.
+#
+# sourceNamespaces: Applications live in the `argocd` control-plane namespace;
+# the controller runs in a separate EKS-managed namespace, so the permitted
+# Application namespace must be explicit (without it Argo CD refuses the
+# Application with "not permitted to use project").
 #
 # The repo URL is injected ONCE by Terraform via Helm values — same source as
 # the ApplicationSets (.Values.workloadsRepoURL, defaulting to .Values.repoURL).
@@ -31,56 +54,30 @@ metadata:
   namespace: argocd
   labels:
     app.kubernetes.io/part-of: ai-platform
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   description: >-
-    Self-service workloads (models, scale-models, teams). Restricted to KRO
-    endpoint/team CRs in the platform serving namespaces; no cluster-scoped
-    resources permitted.
-  # Applications in this project live in the argocd control-plane namespace.
-  # The ArgoCD controller runs in a separate EKS-managed namespace, so the
-  # permitted app namespace must be explicit here (the built-in `default`
-  # project sets the same). Without it, ArgoCD refuses the Application with
-  # "not permitted to use project 'ai-platform-workloads'".
+    Models (workloads/models/inference, workloads/scale-models). Restricted to
+    the serving-tier kinds and BedrockModel in the inference namespace; no
+    cluster-scoped resources permitted.
   sourceNamespaces:
     - argocd
   # Only the workloads repo may be a source for Applications in this project.
   sourceRepos:
     - {{ $wr | quote }}
-  # Only the platform serving namespaces on the in-cluster destination. A
-  # workloads directory named anything other than `inference` or `team-<name>`
-  # (the convention in workloads.yaml) targets a namespace outside this list and
-  # is refused — the naming convention becomes enforced, not just documented.
-  #
-  # Matched by SERVER URL (not name): with self-managed ArgoCD the built-in
-  # `in-cluster` and the `local-cluster` alias secret share the same server URL
-  # (https://kubernetes.default.svc), so ArgoCD canonicalizes app destinations to
-  # `in-cluster`. Matching by `name: local-cluster` would then never match; the
-  # server URL matches regardless of which name ArgoCD reports.
+  # Models are served from `inference` only: the model pods' service account
+  # and the platform-config ConfigMap exist there and nowhere else.
   destinations:
     - server: https://kubernetes.default.svc
-      namespace: ai-platform
-    - server: https://kubernetes.default.svc
-      namespace: inference
-    - server: https://kubernetes.default.svc
-      namespace: team-*
-    # EKS-managed ArgoCD (managed capabilities) registers the in-cluster
-    # destination as the NAMED cluster `local-cluster` whose server URL is NOT
-    # https://kubernetes.default.svc, so the server-based entries above don't
-    # match and every workload app fails with InvalidSpecError. Also allow the
-    # destination BY NAME — same namespaces, same enforced boundary — so both
-    # self-managed and EKS-managed ArgoCD work.
-    - name: local-cluster
-      namespace: ai-platform
-    - name: local-cluster
       namespace: inference
     - name: local-cluster
-      namespace: team-*
+      namespace: inference
   # Deny ALL cluster-scoped resources: an empty whitelist permits nothing.
   clusterResourceWhitelist: []
-  # Permit ONLY the KRO endpoint/team kinds plus the (infra-less) BedrockModel
-  # marker. Every other namespaced kind (Deployment, Secret, Role/RoleBinding,
-  # ServiceAccount, raw Pod, …) is refused, so a workloads commit cannot escalate
-  # privilege or read secrets.
+  # Permit ONLY the serving-tier kinds plus the (infra-less) BedrockModel
+  # marker. Every other namespaced kind (AITeam, Deployment, Secret,
+  # Role/RoleBinding, ServiceAccount, raw Pod, …) is refused.
   namespaceResourceWhitelist:
     - group: kro.run
       kind: VLLMEndpoint
@@ -88,10 +85,35 @@ spec:
       kind: LLMDEndpoint
     - group: kro.run
       kind: LLMDDisaggEndpoint
-    - group: kro.run
-      kind: AITeam
-    # Self-service Amazon Bedrock enrollment (platformctl new-model --source
-    # bedrock). Without this, ArgoCD refuses to sync a BedrockModel CR
-    # ("resource bedrock.ai-platform:BedrockModel is not permitted in project").
+    # Amazon Bedrock enrollment (platformctl new-model --source bedrock).
     - group: bedrock.ai-platform
       kind: BedrockModel
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: ai-platform-teams
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: ai-platform
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  description: >-
+    Team onboarding (workloads/teams). Restricted to AITeam in the ai-platform
+    namespace; no cluster-scoped resources permitted.
+  sourceNamespaces:
+    - argocd
+  sourceRepos:
+    - {{ $wr | quote }}
+  # An AITeam is created in `ai-platform`; KRO, not Argo CD, then creates the
+  # team's namespace, quota, RBAC and API key from it.
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: ai-platform
+    - name: local-cluster
+      namespace: ai-platform
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: kro.run
+      kind: AITeam

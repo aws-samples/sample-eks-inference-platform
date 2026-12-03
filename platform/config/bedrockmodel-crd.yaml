@@ -10,9 +10,14 @@
 # ServiceAccount's IRSA role — no keys in the CR.
 #
 # Because a CR backs the model, it is a first-class citizen of litellm-sync's
-# register/finalizer/reconcile lifecycle: the reconcile sweep only deregisters
-# DB models whose name has NO live CR, so a BedrockModel is protected the same
-# way a VLLMEndpoint is — no special-casing needed.
+# register/finalizer/reconcile lifecycle, like a VLLMEndpoint: its registry
+# entry belongs to this one resource, and is removed when the resource is.
+#
+# What is registered: a BedrockModel in the `inference` namespace (where
+# `platformctl new-model` writes it), with the Bedrock provider and, if it sets
+# one, an AWS Bedrock runtime endpoint. LiteLLM sends the prompt and a request
+# signed with the gateway's IAM role to that endpoint, so both `model` and
+# `bedrockEndpoint` are checked here at admission and again by litellm-sync.
 #
 # Authored by `./platformctl new-model --source bedrock <model>` (which resolves
 # the region/partition-correct invocation id, the sovereign runtime endpoint for
@@ -50,6 +55,7 @@ spec:
               properties:
                 model:
                   type: string
+                  pattern: '^bedrock/.+'
                   description: >-
                     Full LiteLLM Bedrock model string, including the provider
                     prefix and the region/partition-correct invocation id — a
@@ -64,11 +70,17 @@ spec:
                     metadata.name when unset.
                 bedrockEndpoint:
                   type: string
+                  # An AWS Bedrock runtime endpoint: regional, FIPS, dual-stack
+                  # or an interface VPC endpoint of the service. The same
+                  # pattern as litellm-sync (scripts/sync_policy.py).
+                  pattern: '^https://(vpce-[a-z0-9]+(-[a-z0-9]+)*\.)?bedrock-runtime(-fips)?\.[a-z]{2,4}(-[a-z]+){1,3}-[0-9]{1,2}\.(vpce\.)?(amazonaws\.com|amazonaws\.com\.cn|amazonaws\.eu|api\.aws)/?$'
                   description: >-
                     Optional Bedrock runtime endpoint URL. Set only for
                     non-commercial partitions (e.g. the AWS European Sovereign
                     Cloud's amazonaws.eu host); omit in the standard aws
-                    partition so LiteLLM uses its default endpoint.
+                    partition so LiteLLM uses its default endpoint. Must be an
+                    AWS Bedrock runtime endpoint
+                    (https://bedrock-runtime.<region>.<AWS DNS suffix>).
                 inputCostPerToken:
                   type: string
                   description: >-

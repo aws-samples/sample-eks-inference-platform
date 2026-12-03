@@ -1,8 +1,9 @@
 # Kustomization for litellm-sync.
 #
 # ArgoCD auto-detects this file and applies via kustomize. The
-# configMapGenerator inlines scripts/litellm_sync.py into a
-# `litellm-sync-scripts` ConfigMap, mounted at /scripts.
+# configMapGenerator inlines every script of scripts/ into a
+# `litellm-sync-scripts` ConfigMap, mounted at /scripts (litellm_sync.py is the
+# entry point and imports the others from the same directory).
 #
 # The hash suffix on the generated ConfigMap (default) is kept: any change to
 # the script produces a new ConfigMap name -> Deployment template change ->
@@ -23,3 +24,5 @@ configMapGenerator:
     namespace: inference
     files:
       - scripts/litellm_sync.py
+      - scripts/sync_params.py
+      - scripts/sync_policy.py
