@@ -13,13 +13,32 @@ import threading
 import time
 
 from dashboard import dcgm as ddcgm
-from dashboard import derive, litellm, prom
+from dashboard import derive, litellm, prom, vllm
 from dashboard.approvals import Approvals
 from dashboard.config import Settings
 from dashboard.deps import Deps
-from dashboard.k8s import (ApiError, KubeClient, WatchCache, project_argo, project_configmap, project_cr,
-                           project_event, project_ingress, project_karpenter, project_node, project_pod)
-from dashboard.models import SERVING_KINDS, endpoint_records, log_tail_targets, node_records, pod_records
+from dashboard.k8s import (
+    ApiError,
+    KubeClient,
+    WatchCache,
+    project_argo,
+    project_configmap,
+    project_cr,
+    project_event,
+    project_ingress,
+    project_karpenter,
+    project_node,
+    project_pod,
+)
+from dashboard.log_tails import LogTails
+from dashboard.memory import Memory
+from dashboard.models import (
+    SERVING_KINDS,
+    endpoint_records,
+    log_tail_targets,
+    node_records,
+    pod_records,
+)
 from dashboard.snapshot import Store
 from dashboard.sources import PolledSource, Scheduler, SourceStatus, SourceUnavailable
 
@@ -35,7 +54,6 @@ EVENT_RETENTION = 3600       # s
 EVENT_MAX = 500
 DERIVE_MIN_GAP = 1.0         # s between recomputes
 DERIVE_MAX_GAP = 5.0         # s; recompute anyway (source status ages)
-LOG_TAILS_PER_RUN = 3
 LATENCY_Q = "histogram_quantile(0.95, sum by (le,pool,role) (rate({}_bucket[5m])))"
 
 
@@ -71,12 +89,13 @@ def cache_specs(s: Settings) -> list[tuple]:
 
 class App:
     def __init__(self, settings: Settings, deps: Deps, *, kube: KubeClient | None = None, kube_error: str | None = None,
-                 remediator_job=None, yaml_load=None, boto3_client=None, clock=time.time):
+                 remediator_job=None, yaml_load=None, boto3_client=None, ec2_client=None, clock=time.time):
         self.s, self.deps, self.kube, self._clock = settings, deps, kube, clock
         # Why there is no Kubernetes client (package missing, or no in-cluster config).
         self.kube_error = kube_error or ("dependency missing: kubernetes" if kube is None else None)
         self.started = clock()
         self.store = Store(clock)
+        self.memory = Memory()           # what derive keeps between passes (derive thread only)
         self.dirty = threading.Event()
         self.stop = threading.Event()
         self._inputs: dict = {}
@@ -84,7 +103,7 @@ class App:
         self._yaml_load = yaml_load
         self._derive_tick = clock()
         self._logged_notes: list[str] = []
-        self._log_turn = 0           # where the next log-tail run starts in the list of shown pods
+        self.log_tails = LogTails(lambda path, query: self.kube.get_text(path, query))
         self.caches = {name: WatchCache(name, path, proj, query=q, on_change=lambda _k: self.dirty.set(),
                                         retention_s=ret, max_items=mx, clock=clock)
                        for name, path, proj, q, ret, mx in cache_specs(settings)}
@@ -98,10 +117,16 @@ class App:
                                               lambda url, key, where: self.litellm_get(url, key, where))
         self.traffic = litellm.Traffic()
         self.dcgm_fetch = prom.fetch_text            # replaced in tests
+        self.vllm_latency = vllm.Latency()
+        self.vllm_fetch = prom.fetch_text            # replaced in tests
         self._live_prices = None
         if boto3_client is not None:
             from dashboard.pricing import LivePrices
             self._live_prices = LivePrices(boto3_client)
+        self._spot_prices = None
+        if ec2_client is not None:
+            from dashboard.pricing import SpotPrices
+            self._spot_prices = SpotPrices(ec2_client)
         self.sources = self._polled_sources()
         self.scheduler = Scheduler(self.sources, clock)
 
@@ -116,7 +141,9 @@ class App:
             return dict(self._inputs)
 
     def view(self) -> dict:
-        return {name: c.items() for name, c in self.caches.items()}
+        """Every cache's items, and SYNCED_KEY: whether every list has loaded."""
+        return {**{name: c.items() for name, c in self.caches.items()},
+                derive.SYNCED_KEY: all(getattr(c, "synced", True) for c in self.caches.values())}
 
     # -- polled sources -----------------------------------------------------------
     def _connector(self, dbname: str):
@@ -141,6 +168,7 @@ class App:
             ("litellm-api", 30, self._run_litellm_api, 90, no_kube),
             ("litellm-metrics", 15, self._run_litellm_metrics, 45, no_kube),
             ("dcgm", 15, self._run_dcgm, None, no_kube),
+            ("vllm-metrics", 15, self._run_vllm_metrics, 45, no_kube),
             ("autoscaling", 15, self._run_latency, None, None),
             ("pricing", 60, self._run_pricing, 3 * 3600, None),
             ("approvals", 10, self._run_approvals, None, no_db),
@@ -202,6 +230,29 @@ class App:
         self.set_input("dcgm", util)
         return ("some exporters failed: " + "; ".join(errors))[:300] if errors else None
 
+    def _run_vllm_metrics(self):
+        """Scrape vLLM's latency histograms from every ready model pod
+        (dashboard.vllm). One pod failing is reported; all failing is an error."""
+        targets = vllm.targets(self.caches["pods"].items())
+        if not targets:
+            self.vllm_latency.retain(set())
+            self.set_input("vllm_latency", {})
+            return "no serving model pod"
+        now, errors = self._clock(), []
+        for pod, _model, url in targets:
+            try:
+                self.vllm_latency.add(pod, now, vllm.parse(self.vllm_fetch(url)))
+            except Exception as e:  # network or HTTP error for one pod
+                errors.append(f"{pod}: {e}")
+        self.vllm_latency.retain({pod for pod, _m, _u in targets})
+        if len(errors) == len(targets):
+            raise RuntimeError("; ".join(errors)[:300])
+        figures = self.vllm_latency.figures({pod: model for pod, model, _u in targets})
+        self.set_input("vllm_latency", figures)
+        if errors:
+            return ("some pods failed: " + "; ".join(errors))[:300]
+        return None if figures else "warming up"
+
     def _run_latency(self):
         from dashboard.models import quantile_map
         ttft = quantile_map(prom.query(self.s.autoscaling_prom_url, LATENCY_Q.format("vllm:time_to_first_token_seconds")))
@@ -218,53 +269,43 @@ class App:
         failed = self._live_prices.refresh(region, instances)
         prices = self._live_prices.get(region)
         self.set_input("live_prices", {region: prices})
+        spot, spot_error = self._refresh_spot(region, nodes)
+        # A type with no On-Demand price whose nodes all have a Spot price
+        # (p5e in eu-north-1) is priced, not a problem.
+        no_spot = {n["instance"] for n in nodes if f'{n["instance"]}/{n.get("zone", "")}' not in spot}
+        failed = [i for i in failed if i in no_spot]
         # Not reached before the run's time budget was used up (see LivePrices).
-        waiting = [i for i in instances if i not in prices and i not in failed] if region else []
+        waiting = [i for i in instances if i not in prices and i not in failed and i in no_spot] if region else []
         problems = [f"{what}: {', '.join(names)}"
                     for what, names in (("no live price for", failed), ("not looked up yet", waiting)) if names]
-        return "; ".join(problems) or None
+        return "; ".join(problems + ([spot_error] if spot_error else [])) or None
+
+    def _refresh_spot(self, region: str, nodes: list[dict]) -> tuple[dict, str | None]:
+        """Spot prices for the region's Spot nodes ({} without an EC2 client),
+        and the error of the refresh, if any."""
+        if self._spot_prices is None:
+            return {}, None
+        spot_types = tuple(sorted({n["instance"] for n in nodes if n.get("capacity") == "spot"}))
+        error = self._spot_prices.refresh(region, spot_types)
+        spot = self._spot_prices.get(region)
+        self.set_input("spot_prices", {region: spot})
+        return spot, error
 
     def _run_approvals(self):
-        self.set_input("approvals", (True, self.approvals.pending_count()))
+        pending, heartbeat = self.approvals.status()
+        self.set_input("approvals", (True, pending, heartbeat))
 
     def _run_log_tails(self):
-        """Log tails for the pods the deploy diagnostics show while their
-        model loads (models.log_tail_targets). At most LOG_TAILS_PER_RUN are
-        fetched per run, the shown pods taking turns when there are more; a
-        tail fetched earlier is kept while its pod is still shown."""
+        """Log buffers (dashboard.log_tails) for the pods the deploy
+        diagnostics show while their model loads (models.log_tail_targets)."""
         raw = {p["metadata"]["name"]: p for p in self.caches["pods"].items()
                if p["metadata"].get("namespace") == "inference"}
         endpoints = endpoint_records({mode: self.caches[mode].items() for _p, mode in SERVING_KINDS})
-        targets = log_tail_targets(endpoints, pod_records(list(raw.values())),
+        targets = log_tail_targets(endpoints, pod_records(list(raw.values()), [ep["name"] for ep in endpoints]),
                                    lambda name: (raw.get(name) or {}).get("status"))
-        start = self._log_turn % len(targets) if targets else 0
-        chosen = (targets[start:] + targets[:start])[:LOG_TAILS_PER_RUN]
-        self._log_turn = start + len(chosen)
-        fetched, no_log, errors = self._fetch_log_tails(chosen)
-        shown = {pod for pod, _container in targets}
-        kept = {pod: text for pod, text in (self.inputs().get("logs") or {}).items()
-                if pod in shown and pod not in no_log}
-        self.set_input("logs", {**kept, **fetched})
-        if errors and not fetched:
-            raise RuntimeError("; ".join(errors)[:300])
-        return ("some log tails failed: " + "; ".join(errors))[:300] if errors else None
-
-    def _fetch_log_tails(self, targets: list[tuple[str, str]]) -> tuple[dict[str, str], set[str], list[str]]:
-        """({pod: tail}, pods that have no log to read, errors). One pod's
-        failure never stops the others."""
-        fetched, no_log, errors = {}, set(), []
-        for pod, container in targets:
-            try:
-                fetched[pod] = self.kube.get_text(f"/api/v1/namespaces/inference/pods/{pod}/log",
-                                                  {"tailLines": "14", "container": container})
-            except ApiError as e:
-                if e.status in (400, 404):       # container still waiting to start, or the pod is gone
-                    no_log.add(pod)
-                else:
-                    errors.append(f"{pod}: {e}")
-            except Exception as e:  # connection error or timeout for this pod; reported in the source status
-                errors.append(f"{pod}: {e}")
-        return fetched, no_log, errors
+        snapshots, detail = self.log_tails.run(targets, set(raw), self._clock())
+        self.set_input("logs", snapshots)
+        return detail
 
     # -- status and health -----------------------------------------------------------
     def kube_status(self) -> SourceStatus:
@@ -317,7 +358,8 @@ class App:
     # -- derive -----------------------------------------------------------------------
     def derive_once(self) -> None:
         self._derive_tick = self._clock()
-        sections, notes = derive.compute(self.view(), self.inputs(), self.s, self._yaml_load, now=self._derive_tick)
+        sections, notes = derive.compute(self.view(), self.inputs(), self.s, self._yaml_load, now=self._derive_tick,
+                                         memory=self.memory)
         if notes != self._logged_notes:      # once per change, not on every recompute
             if notes:
                 log.warning("derive.notes", extra={"notes": notes})

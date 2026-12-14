@@ -9,11 +9,11 @@ import re
 import shlex
 
 import pytest
-import yaml
 
 import recommend_instance
 from recommend_instance import catalog, cli, render, scaling
 from recommend_instance.model import ModelSpec
+from new_model_output import manifest as _show_manifest, manifest_text as _show_manifest_text  # noqa: E402,F401
 
 STATIC_PRICES = {i.name: i.price_usd_h for i in catalog.INSTANCES}
 
@@ -37,7 +37,7 @@ def new_model(monkeypatch, capsys):
         monkeypatch.setattr(cli, "resolve_prices",
                             lambda _region, _refresh, _verbose: (dict(prices or STATIC_PRICES), price_src))
         try:
-            code = cli.main(list(argv))
+            code = cli.main([*argv, "--show-manifest"])
         except SystemExit as e:
             out, err = capsys.readouterr()
             if isinstance(e.code, int):
@@ -51,15 +51,28 @@ def new_model(monkeypatch, capsys):
 
 def _manifest(out: str) -> dict:
     """The manifest in the "You'll deploy this" box."""
-    box = [ln.split("│ ", 1)[1] for ln in out.splitlines() if "│ " in ln]
-    assert box, "no manifest in the output"
-    return yaml.safe_load("\n".join(box))
+    return _show_manifest(out)
 
 
 def _fleet_headline(out: str) -> tuple[int, str]:
-    m = re.search(r"RECOMMENDED FLEET[^:]*: (\d+)× (\S+)", out)
+    """(replicas, type) of the pick: "✓ 7× g6e.2xlarge" (most replicas of
+    "✓ 1–6× ..."), "✓ g7e.2xlarge" for one, or --verbose's "RECOMMENDED
+    FLEET: 7× g6e.2xlarge"."""
+    m = (re.search(r"^(?:│  ✓|→) (?:(?:\d+–)?(\d+)× )?(\S+)", out, flags=re.M)
+         or re.search(r"RECOMMENDED FLEET[^:]*: (\d+)× (\S+)", out))
     assert m, "no fleet headline in the output"
-    return int(m.group(1)), m.group(2)
+    return int(m.group(1) or 1), m.group(2)
+
+
+def _pick(out: str) -> str:
+    """The instance type the default output recommends ("→ g6.2xlarge · ...")."""
+    m = re.search(r"^(?:│  ✓|→) (?:[\d–]+× )?(\S+)", out, flags=re.M)
+    return m.group(1) if m else ""
+
+
+def _before_manifest(out: str) -> str:
+    """Everything above the manifest, with the wrapping undone."""
+    return " ".join(out.split("workloads/", 1)[0].split())
 
 
 class TestPinnedInstanceTypeFleet:
@@ -73,7 +86,7 @@ class TestPinnedInstanceTypeFleet:
         assert code == 0
         replicas, instance = _fleet_headline(out)
         assert instance == "g6.2xlarge"
-        assert replicas == 10   # 20 users per L4 at 70% utilisation -> 200 users
+        assert replicas > 1     # 200 users do not fit one L4 at a usable speed
 
     def test_manifest_matches_the_headline(self, new_model):
         _code, out, _err = new_model(self.ARGV)
@@ -85,24 +98,35 @@ class TestPinnedInstanceTypeFleet:
 
     def test_no_other_instance_type_is_selected(self, new_model):
         _code, out, _err = new_model(self.ARGV)
-        assert "Selected: 10× g6.2xlarge" in out
-        assert "g7e.2xlarge" not in out.split("Cost levers")[0]
+        assert _fleet_headline(out)[1] == "g6.2xlarge"
+        assert "g7e.2xlarge" not in out
+        _code, out, _err = new_model(self.ARGV + ["--verbose"])
+        replicas, _ = _fleet_headline(out)
+        assert f"✓ {replicas}× g6.2xlarge" in out
+        assert "g7e.2xlarge" not in out.split("› cost lever")[0]
 
     def test_json_agrees(self, new_model):
         import json
         _code, out, _err = new_model(self.ARGV + ["--json"])
         doc = json.loads(out)
+        _code, text, _err = new_model(self.ARGV)
+        fleet = doc["scaling"]["recommended"]
         assert doc["recommended"]["instance"] == "g6.2xlarge"
-        assert doc["scaling"]["recommended"]["instance"] == "g6.2xlarge"
-        assert doc["scaling"]["recommended"]["replicas"] == 10
+        assert fleet["instance"] == "g6.2xlarge"
+        assert fleet["replicas"] == _fleet_headline(text)[0]
+        assert fleet["estimated_tok_s_per_user"] >= 10       # a usable speed for every user
         assert [a["instance"] for a in doc["scaling"]["alternatives"]] == ["g6.2xlarge"]
 
     def test_without_a_pin_the_cheapest_fleet_still_wins(self, new_model):
+        import json
         _code, out, _err = new_model(["org/m", "--tier", "vllm", "--users", "200"])
         replicas, instance = _fleet_headline(out)
-        assert (replicas, instance) == (1, "g7e.2xlarge")
+        _code, js, _err = new_model(["org/m", "--tier", "vllm", "--users", "200", "--json"])
+        fleets = json.loads(js)["scaling"]["alternatives"]
+        assert instance == fleets[0]["instance"]
+        assert fleets[0]["fleet_cost_usd_h"] == min(f["fleet_cost_usd_h"] for f in fleets)
         spec = _manifest(out)["spec"]
-        assert spec["replicas"] == 1 and "instanceType" not in spec
+        assert spec["replicas"] == replicas and "instanceType" not in spec
 
 
 class TestTypesTheNodePoolsRefuse:
@@ -114,28 +138,28 @@ class TestTypesTheNodePoolsRefuse:
     def test_the_cheapest_fit_is_not_recommended_when_karpenter_cannot_launch_it(self, new_model):
         code, out, _err = new_model(self.SMALL_FP16, model=_model(3.0))
         assert code == 0
-        assert "RECOMMENDED: g6.xlarge" in out
+        assert _pick(out) == "g6.2xlarge"
         assert "instanceType" not in _manifest(out)["spec"]
 
     def test_the_table_marks_it_out_of_cluster(self, new_model):
         _code, out, _err = new_model(self.SMALL_FP16 + ["--verbose", "--limit", "40"], model=_model(3.0))
-        rows = [ln for ln in out.splitlines() if re.match(r"\s+(g4dn|p4de?)\.", ln)]
-        assert rows and all("out-of-cluster" in ln for ln in rows), rows
-        assert not [ln for ln in out.splitlines() if re.match(r"\s+g6\.xlarge ", ln) and "out-of-cluster" in ln]
+        rows = [ln for ln in out.splitlines() if re.match(r"│\s+(?:→\s+)?(g4dn|p4de?)\.", ln)]
+        assert rows and all("cannot launch it" in ln for ln in rows), rows
+        assert not [ln for ln in out.splitlines() if re.match(r"│\s+(?:→\s+)?g6\.xlarge ", ln) and "cannot launch" in ln]
 
     def test_in_cluster_only_hides_it(self, new_model):
         _code, out, _err = new_model(self.SMALL_FP16 + ["--in-cluster-only", "--verbose", "--limit", "40"],
                                      model=_model(3.0))
-        assert "RECOMMENDED: g6.xlarge" in out
+        assert _pick(out) == "g6.2xlarge"
         assert not re.search(r"\b(g4dn|p4de?)\.", out)
 
     def test_the_fleet_table_marks_it_out_of_cluster(self, new_model):
-        _code, out, _err = new_model(["org/m", "--users", "200", "--limit", "40"])
-        rows = [ln for ln in out.splitlines() if re.match(r"\s+(g4dn|p4de?)\.", ln)]
-        assert rows and all("out-of-cluster" in ln for ln in rows), rows
+        _code, out, _err = new_model(["org/m", "--users", "200", "--limit", "40", "--verbose"])
+        rows = [ln for ln in out.splitlines() if re.match(r"│\s+(?:→\s+)?(g4dn|p4de?)\.", ln)]
+        assert rows and all("cannot launch it" in ln for ln in rows), rows
 
     @pytest.mark.parametrize("pinned,rule", [
-        ("g4dn.xlarge", "instance-family NotIn"),
+        ("g4dn.2xlarge", "instance-family NotIn"),
         ("g4dn.12xlarge", "instance-family NotIn"),
         ("p4d.24xlarge", "instance-generation Gte 5"),
         ("p4de.24xlarge", "instance-generation Gte 5"),
@@ -144,22 +168,24 @@ class TestTypesTheNodePoolsRefuse:
         code, out, err = new_model(self.SMALL_FP16 + ["--instance-type", pinned], model=_model(3.0))
         assert code == 1
         assert f"--instance-type {pinned}" in err and "gpu-inference" in err and rule in err
-        assert "You'll deploy this" not in out and "RECOMMENDED" not in out
+        assert "You'll deploy this" not in out and not _pick(out) and "deploy  " not in out
 
     def test_pinning_an_allowed_type_still_works(self, new_model):
-        code, out, _err = new_model(self.SMALL_FP16 + ["--instance-type", "g5.xlarge"], model=_model(3.0))
-        assert code == 0 and "RECOMMENDED: g5.xlarge" in out
-        assert _manifest(out)["spec"]["instanceType"] == "g5.xlarge"
+        code, out, _err = new_model(self.SMALL_FP16 + ["--instance-type", "g5.2xlarge"], model=_model(3.0))
+        assert code == 0 and _pick(out) == "g5.2xlarge"
+        assert _manifest(out)["spec"]["instanceType"] == "g5.2xlarge"
 
     def test_the_banner_warns_when_only_a_refused_type_fits(self, new_model, monkeypatch):
         # Not reachable with today's catalog (every refused type has an allowed
         # twin of the same shape), so narrow the catalog to the refused type.
-        from recommend_instance import recommend
-        t4 = [i for i in catalog.INSTANCES if i.name == "g4dn.xlarge"]
+        from recommend_instance import multinode, recommend
+        t4 = [i for i in catalog.INSTANCES if i.name == "g4dn.2xlarge"]
         monkeypatch.setattr(recommend, "INSTANCES", t4)
+        monkeypatch.setattr(multinode, "INSTANCES", t4)     # no group the cluster can launch either
         code, out, _err = new_model(self.SMALL_FP16, model=_model(3.0))
-        assert code == 0 and "g4dn.xlarge" in out
-        assert "cannot be launched by this cluster" in out and "instance-family NotIn" in out
+        assert code == 0 and "g4dn.2xlarge" in out
+        text = " ".join(w for w in out.split() if w != "│")        # warnings wrap at 100 columns
+        assert "cannot be launched by this cluster" in text and "instance-family NotIn" in text
 
 
 class TestTypesWithoutARegionalPrice:
@@ -180,44 +206,44 @@ class TestTypesWithoutARegionalPrice:
                          price_src=self.SRC, **kw)
 
     def test_the_cheapest_type_is_not_recommended_without_a_regional_price(self, new_model):
-        # g6.xlarge is the cheapest fit at its us-east-1 price
+        # g6.2xlarge is the cheapest fit at its us-east-1 price
         code, out, _err = self._run(new_model, ["org/m"], "g6", model=_model(3.0))
         assert code == 0
-        assert "RECOMMENDED: g5.xlarge" in out
-        assert self.FLAG not in out.split("Alternatives")[0]   # nothing to flag about the pick
+        assert _pick(out) == "g5.2xlarge"
+        assert self.FLAG not in out.split("Instance", 1)[0]   # nothing to flag about the pick
 
     def test_it_is_flagged_in_the_table(self, new_model):
         _code, out, _err = self._run(new_model, ["org/m", "--verbose", "--limit", "40"], "g6", model=_model(3.0))
-        g6 = [ln for ln in out.splitlines() if re.match(r"\s+g6\.", ln)]
+        g6 = [ln for ln in out.splitlines() if re.match(r"│\s+(?:→\s+)?g6\.", ln)]
         assert g6 and all(self.FLAG in ln for ln in g6), g6
-        assert not [ln for ln in out.splitlines() if re.match(r"\s+g5\.", ln) and self.FLAG in ln]
+        assert not [ln for ln in out.splitlines() if re.match(r"│\s+(?:→\s+)?g5\.", ln) and self.FLAG in ln]
 
     def test_it_is_not_the_fleet_pick_and_is_flagged_in_the_fleet_table(self, new_model):
         # g7e.2xlarge is the cheapest fleet for 200 users at its us-east-1 price
-        _code, out, _err = self._run(new_model, ["org/m", "--users", "200", "--limit", "40"], "g7e")
-        assert _fleet_headline(out) == (2, "g6e.xlarge")
-        g7e = [ln for ln in out.splitlines() if re.match(r"\s+g7e\.", ln)]
+        _code, out, _err = self._run(new_model, ["org/m", "--users", "200", "--limit", "40", "--verbose"], "g7e")
+        assert not _fleet_headline(out)[1].startswith("g7e.")
+        g7e = [ln for ln in out.splitlines() if re.match(r"│\s+(?:→\s+)?g7e\.", ln)]
         assert g7e and all(self.FLAG in ln for ln in g7e), g7e
 
     def test_it_is_recommended_with_a_warning_when_nothing_priced_fits(self, new_model):
         families = {name.split(".")[0] for name in STATIC_PRICES}
         code, out, _err = self._run(new_model, ["org/m"], *families, model=_model(3.0))
-        assert code == 0 and "RECOMMENDED: g6.xlarge" in out
-        assert self.FLAG in out.split("Why:")[0]
+        assert code == 0 and _pick(out) == "g6.2xlarge"
+        assert self.FLAG in _before_manifest(out)
 
     def test_pinning_it_warns_in_the_banner(self, new_model):
-        code, out, _err = self._run(new_model, ["org/m", "--instance-type", "g6.xlarge"], "g6", model=_model(3.0))
-        assert code == 0 and "RECOMMENDED: g6.xlarge" in out
-        assert self.FLAG in out.split("Why:")[0]
+        code, out, _err = self._run(new_model, ["org/m", "--instance-type", "g6.2xlarge"], "g6", model=_model(3.0))
+        assert code == 0 and _pick(out) == "g6.2xlarge"
+        assert self.FLAG in _before_manifest(out)
 
     def test_json_notes_carry_the_flag(self, new_model):
         import json
         _code, out, _err = self._run(new_model, ["org/m", "--json", "--limit", "40"], "g6", model=_model(3.0))
         doc = json.loads(out)
-        assert doc["recommended"]["instance"] == "g5.xlarge"
+        assert doc["recommended"]["instance"] == "g5.2xlarge"
         notes = {o["instance"]: o["notes"] for o in doc["options"]}
-        assert any("no price in the requested region" in n for n in notes["g6.xlarge"])
-        assert not any("no price" in n for n in notes["g5.xlarge"])
+        assert any("no price in the requested region" in n for n in notes["g6.2xlarge"])
+        assert not any("no price" in n for n in notes["g5.2xlarge"])
 
     def test_with_static_prices_nothing_is_flagged(self, new_model):
         _code, out, _err = new_model(["org/m", "--verbose", "--limit", "40"], model=_model(3.0))
@@ -246,7 +272,7 @@ class TestHelpExamples:
             args = cli.build_parser().parse_args(argv)   # parses only; runs nothing
         except SystemExit:
             pytest.fail(f"--help example does not parse: {line}\n{capsys.readouterr().err}")
-        assert args.model or args.undeploy
+        assert args.model or args.undeploy or args.status
 
     def test_every_workload_preset_has_a_routing_profile_and_no_other(self):
         assert set(render.ROUTING_PROFILE_BY_WORKLOAD) == set(scaling.WORKLOAD_PRESETS)
@@ -291,16 +317,23 @@ class TestMinReplicasEdgeCases:
 
     def test_the_reason_for_a_scale_to_zero_model_is_scale_to_zero(self, new_model):
         _code, out, _err = new_model(["org/m", "--min-replicas", "0"], model=_model(3.0))
-        tier = next(ln for ln in out.splitlines() if ln.startswith("Serving tier:"))
+        serving = next(ln for ln in out.splitlines() if ln.lstrip("│ ").startswith("Serving"))
+        assert "llm-d, scales to zero" in serving
+        _code, out, _err = new_model(["org/m", "--min-replicas", "0", "--verbose"], model=_model(3.0))
+        tier = next(ln for ln in out.splitlines() if ln.startswith("┌─ Serving"))
         assert "LLMDEndpoint" in tier and "scale to zero" in tier and "llm-d" in tier
         assert "fleet of 2+ replicas" not in tier
         assert _manifest(out)["spec"]["minReplicas"] == 0
 
-    def test_the_reason_for_a_fleet_is_unchanged(self, new_model):
+    def test_an_automatic_fleet_is_fixed_on_vllm(self, new_model):
         _code, out, _err = new_model(["org/m", "--users", "2000"])
         assert _fleet_headline(out)[0] >= 2
-        tier = next(ln for ln in out.splitlines() if ln.startswith("Serving tier:"))
-        assert "LLMDEndpoint" in tier and "fleet of 2+ replicas" in tier
+        serving = next(ln for ln in out.splitlines() if ln.lstrip("│ ").startswith("Serving"))
+        assert re.search(r"vLLM, \d+ replicas", serving)
+        _code, out, _err = new_model(["org/m", "--users", "2000", "--verbose"])
+        tier = next(ln for ln in out.splitlines() if ln.startswith("┌─ Serving"))
+        assert "VLLMEndpoint" in tier and "fixed replica" in tier
+        assert "scale to zero" in out
 
     @pytest.mark.parametrize("argv,serving", [
         (["org/m", "--min-replicas", "0"], {"tier": "llm-d", "kind": "LLMDEndpoint", "min_replicas": 0}),
@@ -333,11 +366,12 @@ class TestMinReplicasEdgeCases:
         assert code == 0
         doc = _manifest(out)
         assert doc["kind"] == "VLLMEndpoint" and doc["spec"]["pipelineParallelSize"] == 2
+        assert "scale to zero with llm-d" not in out, "llm-d cannot run pipeline parallelism"
 
 
 def _deploy_command(out: str) -> list[str]:
-    """The arguments of the printed "Deploy it" command, after `new-model`."""
-    line = next(ln for ln in out.splitlines() if "Deploy it:" in ln)
+    """The arguments of the printed deploy command, after `new-model`."""
+    line = next(ln for ln in out.splitlines() if ln.startswith(("deploy  ", "Deploy it:")))
     words = shlex.split(line.split("./platformctl new-model", 1)[1])
     assert words[-1] == "--deploy", line
     return words[:-1]
@@ -383,12 +417,13 @@ class TestPipelineParallelismNeverReachesTheLlmdTier:
     layout that needs pipeline parallelism must stay on vLLM, also when it is the
     fleet's layout and not only the single-instance pick."""
 
-    MODEL = dict(params_b=70.0, num_heads=25)      # 25 heads: no tensor-parallel split fits
+    # 25 heads: no tensor-parallel split fits; 320 GB: no single GPU holds a copy
+    MODEL = dict(params_b=160.0, num_heads=25)
 
     def test_an_automatic_fleet_stays_on_vllm(self, new_model):
         code, out, _err = new_model(["org/m", "--users", "100"], model=_model(**self.MODEL))
         assert code == 0
-        assert "PP=" in out, "the fixture model was expected to need pipeline parallelism"
+        assert re.search(r"\bPP\d", out), "the fixture model was expected to need pipeline parallelism"
         assert _manifest(out)["kind"] == "VLLMEndpoint"
 
     @pytest.mark.parametrize("tier", ["llm-d", "llm-d-disagg"])

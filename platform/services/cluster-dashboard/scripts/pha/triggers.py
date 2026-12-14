@@ -14,6 +14,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from pha import loading
+
 # Trigger name -> environment variable that turns it off ("false").
 TRIGGER_ENV = {
     "CrashLoopBackOff": "TRIGGER_CRASHLOOP",
@@ -147,12 +149,13 @@ def _describe(state: dict) -> str:
 # Pods
 # ---------------------------------------------------------------------------
 
-def detect_pod(pod: dict, rules: Rules, now: datetime) -> tuple[str, dict] | None:
+def detect_pod(pod: dict, rules: Rules, now: datetime, budget: int | None = None) -> tuple[str, dict] | None:
     """(trigger, payload) for an actionable pod, else None.
 
     Init containers are checked first: while one fails, the main containers
     sit in PodInitializing, which is not a trigger. Container states take
-    precedence over PodNotReady."""
+    precedence over PodNotReady. A model pod that is loading within its
+    engine budget (`budget`, seconds; pha.loading) is never PodNotReady."""
     meta, status = pod.get("metadata") or {}, pod.get("status")
     ns = meta.get("namespace")
     if ns and not namespace_watched(ns, rules):
@@ -192,6 +195,8 @@ def detect_pod(pod: dict, rules: Rules, now: datetime) -> tuple[str, dict] | Non
             if reason in ("RunContainerError", "StartError") and rules.on("RunContainerError"):
                 return "RunContainerError", _pod_payload(pod, container, message)
 
+    if loading.is_model_pod(pod) and loading.is_loading(pod, now, budget or loading.DEFAULT_BUDGET_SEC):
+        return None
     if rules.on("PodNotReady") and _persistently_unready(status, rules, now):
         return "PodNotReady", _pod_payload(
             pod, "(pod)",
@@ -301,6 +306,21 @@ def stuck_llmd(ep: dict, rules: Rules, now: datetime) -> bool:
     if str(status.get("ready", "False")) == "True" and status.get("routerHealth", "") == "Healthy":
         return False
     return age_seconds(ep, now) >= rules.stuck_sec
+
+
+def stuck_endpoint(ep: dict, pods: list[dict], rules: Rules, now: datetime, stuck) -> bool:
+    """`stuck(ep, rules, now)` (the kind's rule), and none of the model's
+    `pods` is loading within the engine budget, and its current rollout (the
+    newest pod; the CR when it has none) is older than the threshold. A model
+    updated long after it was created is measured from the update."""
+    if not stuck(ep, rules, now):
+        return False
+    budget = loading.engine_budget((ep.get("spec") or {}).get("extraEnv"))
+    if any(loading.is_loading(p, now, budget) for p in pods):
+        return False
+    created = [loading.epoch((p.get("metadata") or {}).get("creationTimestamp")) for p in pods]
+    created = [c for c in created if c is not None]
+    return not created or now.timestamp() - max(created) >= rules.stuck_sec
 
 
 # A scale-to-zero LLMDEndpoint (minReplicas 0) is not Ready while its first

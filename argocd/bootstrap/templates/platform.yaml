@@ -1,10 +1,10 @@
 # Platform — ArgoCD ApplicationSet defining all platform services.
 #
-# Nine applications (by default) in two shapes:
+# Eleven applications (by default) in two shapes:
 #   - Plain-directory sources (platform-config, inference-gateway, litellm,
 #     open-webui, langfuse-clickhouse, cluster-dashboard, litellm-sync):
 #     manifests live in this repo and are applied as-is.
-#   - Helm multi-source (gpu-operator, langfuse): chart pulled from upstream,
+#   - Helm multi-source (gpu-operator, lws, efa-device-plugin, langfuse): chart pulled from upstream,
 #     values file pulled from this repo.
 #
 # The Platform Health Agent is NOT a separate app — it ships as a component of
@@ -16,7 +16,7 @@
 # root `bootstrap` Application (rendered by Terraform) passes those values in as
 # Helm values, and this ApplicationSet reads them below (.Values.repoURL /
 # .Values.revision) — so both the platform and workloads ApplicationSets inherit
-# the one tfvars value. Self-service workloads may live in a separate repo; see
+# the one tfvars value. Workloads may live in a separate repo; see
 # var.gitops_workloads_repo_url and argocd/bootstrap/templates/workloads.yaml.
 ---
 apiVersion: argoproj.io/v1alpha1
@@ -41,13 +41,36 @@ spec:
             type: helm
             chart: gpu-operator
             chartRepo: https://helm.ngc.nvidia.com/nvidia
-            chartVersion: v26.7.2
+            chartVersion: v26.7.3
             valuesPath: platform/services/gpu-operator/helm-values.yaml
             tier: infra
           # GIE CRDs (InferencePool) + the llm-d OCI Helm repo registration —
           # the substrate the LLMDEndpoint scale tier needs. Minimal (CRDs + a
           # repo Secret, no running pods); shipped by default so teams can use
           # LLMDEndpoint with no cluster toggle. See its README.
+          # LeaderWorkerSet controller: one pod group per replica of a
+          # MultiNodeEndpoint (a model served across several nodes). Its chart
+          # is published as an OCI artifact; the repository is registered by
+          # platform/config/lws-chart-repo.yaml (platform-config).
+          - name: lws
+            namespace: lws-system
+            type: helm
+            chart: lws
+            chartRepo: registry.k8s.io/lws/charts
+            chartVersion: v1.0.0
+            valuesPath: platform/services/lws/helm-values.yaml
+            tier: infra
+          # EFA device plugin: exposes a node's EFA interfaces as
+          # vpc.amazonaws.com/efa, which a MultiNodeEndpoint requests
+          # (efaPerNode). Runs only on EFA-capable instance types.
+          - name: efa-device-plugin
+            namespace: kube-system
+            type: helm
+            chart: aws-efa-k8s-device-plugin
+            chartRepo: https://aws.github.io/eks-charts
+            chartVersion: v0.5.35
+            valuesPath: platform/services/efa-device-plugin/helm-values.yaml
+            tier: infra
           - name: inference-gateway
             namespace: argocd
             type: directory
@@ -69,7 +92,7 @@ spec:
             type: helm
             chart: langfuse
             chartRepo: https://langfuse.github.io/langfuse-k8s
-            chartVersion: "2.2.5"
+            chartVersion: "2.4.0"
             valuesPath: platform/services/langfuse/helm-values.yaml
             tier: platform
           # Langfuse's ClickHouse (single node, official image). The chart 2.x can

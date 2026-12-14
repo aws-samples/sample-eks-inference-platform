@@ -1,0 +1,168 @@
+# LiteLLM scales out with its load; its limits hold across replicas.
+#
+# One LiteLLM pod runs one worker, a single async Python process: it uses one
+# core, and proxies about 1,100 streamed tokens/s (measured 2026-12-05: Qwen4
+# served 7,815 tok/s at 64 users directly, 1,104 through one LiteLLM pod). A
+# bigger pod does not help; more pods do. LiteLLM's production guide: one
+# Uvicorn worker per pod, scale by adding pods, and Redis as soon as more than
+# one instance runs.
+#
+# - The autoscaler adds pods at half a core of CPU (metrics-server is an EKS add-on of every
+#   cluster here). The Deployment sets no replica count, so Argo CD does not
+#   reset the autoscaler's. Scale-down waits fifteen minutes and then removes
+#   one pod at a time: answers stream for minutes (a 1M-context model can take
+#   10), and a pod that is removed ends every stream it holds.
+# - Redis holds the rate-limit counters (rpm, tpm, parallel requests) all
+#   replicas share; without it each replica counts on its own, and a team's
+#   rpmLimit / tpmLimit (AITeam) apply per replica. Counters only: no
+#   persistence (they reset within a minute anyway), a memory cap, no response
+#   caching (that is a separate LiteLLM setting, off). If Redis is down,
+#   LiteLLM counts per replica again, as before this file.
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: litellm
+  namespace: ai-platform
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: litellm
+  # Two at least: LiteLLM is the single front door for all inference (Open
+  # WebUI, every team key, Bedrock), and the PodDisruptionBudget needs a second.
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          # Half a core: new pods take 30-60 s to be ready, so add them before
+          # the running ones saturate (at 70% they were saturated first).
+          averageUtilization: 50
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 30
+    scaleDown:
+      stabilizationWindowSeconds: 900
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 300
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: litellm-redis
+  namespace: ai-platform
+  labels:
+    app: litellm-redis
+  # Redis rolls before LiteLLM: a LiteLLM pod checks Redis once at start, and
+  # one that met a Redis with another password would count on its own for its
+  # whole life.
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: litellm-redis
+  template:
+    metadata:
+      labels:
+        app: litellm-redis
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: redis
+          image: redis:8.12.1-alpine
+          args: ["--save", "", "--appendonly", "no", "--maxmemory", "200mb", "--maxmemory-policy", "allkeys-lru",
+                 "--protected-mode", "no", "--requirepass", "$(REDIS_PASSWORD)"]
+          # The password (Terraform: litellm-redis-auth) is the second lock after
+          # the NetworkPolicy below. Not optional: without the Secret the pod
+          # waits and the running one keeps serving. redis-cli reads
+          # REDISCLI_AUTH, so the probes' PING authenticates without -a.
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: litellm-redis-auth
+                  key: password
+            - name: REDISCLI_AUTH
+              value: "$(REDIS_PASSWORD)"
+          ports:
+            - containerPort: 6379
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "redis-cli -h 127.0.0.1 ping | grep -q PONG"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "redis-cli -h 127.0.0.1 ping | grep -q PONG"]
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm-redis
+  namespace: ai-platform
+spec:
+  selector:
+    app: litellm-redis
+  ports:
+    - port: 6379
+      targetPort: 6379
+---
+# Only the LiteLLM pods reach Redis: the counters decide who may send requests,
+# so no other workload (team namespaces included) may read or change them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: litellm-redis
+  namespace: ai-platform
+spec:
+  podSelector:
+    matchLabels:
+      app: litellm-redis
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: litellm
+      ports:
+        - protocol: TCP
+          port: 6379

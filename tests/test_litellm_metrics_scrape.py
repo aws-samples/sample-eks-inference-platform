@@ -27,6 +27,7 @@ REVISION_ANNOTATION = "ai-platform/config-revision"
 # never edit one.
 LITELLM_CONFIG_REVISIONS = {
     "2": "6cc73df136c82f9a89bb04ec2d022fcbae2ec7bfe3fda007a3b1dabd50d2dfbc",
+    "3": "0d14fc18733186b7d4e5ea62ec77cca82fa7841e63a390fa1edc2e4a5ccf1637",
 }
 
 
@@ -83,7 +84,7 @@ def test_a_config_change_without_a_new_revision_is_caught():
     cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "litellm-config")
     text = cm["data"]["config.yaml"]
     assert_revision_follows_config(LITELLM_CONFIG_REVISIONS, deploy, text + "\n# a comment changes nothing\n")
-    changed = text.replace("request_timeout: 120", "request_timeout: 121")
+    changed = text.replace("request_timeout: 600", "request_timeout: 601")
     assert changed != text
     try:
         assert_revision_follows_config(LITELLM_CONFIG_REVISIONS, deploy, changed)
@@ -115,7 +116,10 @@ def test_prometheus_scrapes_every_litellm_pod():
     awake), and counted only part of the real ones. Each pod is its own target,
     found through a headless Service (one DNS A record per ready pod)."""
     deploy, services = _litellm_services()
-    assert deploy["spec"]["replicas"] > 1, "with one replica the Service would do"
+    hpa = next(d for f in sorted((ROOT / "platform/services/litellm").glob("*.yaml"))
+               for d in yaml.safe_load_all(f.read_text(encoding="utf-8"))
+               if d and d["kind"] == "HorizontalPodAutoscaler" and d["metadata"]["name"] == "litellm")
+    assert hpa["spec"]["minReplicas"] > 1, "with one replica the Service would do"
     headless = [s for s in services if s["spec"].get("clusterIP") == "None"]
     assert len(headless) == 1, "one headless Service over the LiteLLM pods"
     svc = headless[0]

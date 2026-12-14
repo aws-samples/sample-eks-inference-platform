@@ -1,0 +1,399 @@
+# MultiNodeEndpoint — one model served across several GPU nodes.
+#
+# For a model larger than one node. vLLM's documented pattern
+# (docs/deployment/frameworks/lws.md, multiprocessing): a LeaderWorkerSet
+# group per replica, one pod per node, the same `vllm serve` on each with
+# --nnodes / --node-rank / --master-addr, the workers --headless. Tensor
+# parallel inside a node (all its GPUs), pipeline parallel across nodes, which
+# is vLLM's guidance for this case: only the activations between pipeline
+# stages cross the network. No Ray.
+#
+# - A group is recreated as a whole when one of its pods fails, but not while
+#   one still waits for its node (RecreateGroupAfterStart).
+# - Each group runs in one zone, one group per zone (LWS exclusive-topology),
+#   so replicas <= the cluster's zones.
+# - The Service <name>-mn-api selects the leader only: the one API server of
+#   a group. (LWS's own headless Service <name>-mn gives the pods their DNS.)
+# - EFA: efaPerNode > 0 requests that many vpc.amazonaws.com/efa devices per
+#   pod (the EFA device plugin, platform/services/efa-device-plugin); Karpenter
+#   then launches the node with that many EFA interfaces. NCCL uses them when
+#   the vLLM image ships libfabric and aws-ofi-nccl (vLLM v0.34.0 and later);
+#   otherwise it falls back to TCP.
+# - The fields shared with the other tiers mean the same here (image, layout,
+#   precision, streamFromCache, parsers, extraArgs/extraEnv).
+#
+# GPUs per group = gpuCount x nodes, and tensorParallelSize x
+# pipelineParallelSize must equal it (0 = gpuCount and nodes, the default).
+# `platformctl new-model --nodes N` writes a consistent manifest.
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata:
+  name: multinode-endpoint
+spec:
+  schema:
+    apiVersion: v1alpha1
+    kind: MultiNodeEndpoint
+    spec:
+      model:                "string"
+      nodes:                "integer | default=2 minimum=2 maximum=8"   # pods (nodes) per group
+      gpuCount:             "integer | default=8 minimum=1 maximum=8"   # GPUs per node
+      tensorParallelSize:   "integer | default=0"   # 0 = gpuCount
+      pipelineParallelSize: "integer | default=0"                       # 0 = nodes
+      replicas:             "integer | default=1 minimum=1 maximum=3"   # groups; one per zone
+      instanceType:         "string"
+      efaPerNode:           "integer | default=0 minimum=0 maximum=32"  # EFA devices per pod; 0 = none
+      workerMemory:         "string  | default=64Gi"
+      workerCpu:            "string  | default=16"
+      maxModelLen:          "integer | default=8192"
+      minVramPerGpuGiB:     "integer | default=0"
+      # GPU types (EC2 GPU name, lower case, e.g. h200, b300) the model may run on;
+      # empty = any type that fits. new-model sets it from the model's recipe.
+      gpuNames: "[]string"
+      # Fallback image for a cluster without platform-config, as in the other tiers.
+      vllmImage:            "string  | default=vllm/vllm-openai:v0.33.0"
+      image:                "string"
+      toolCallParser:       "string"
+      extraArgs:            "[]string"
+      expertParallel:       "boolean | default=false"         # --enable-expert-parallel (MoE experts spread over the GPUs)
+      quantization:         "string"                          # --quantization (e.g. fp8: vLLM quantizes an unquantized checkpoint while loading)
+      kvCacheDtype:         "string"                          # --kv-cache-dtype (e.g. fp8)
+      reasoningParser:      "string"                          # --reasoning-parser (model-family specific)
+      streamFromCache:      "boolean | default=false"
+      extraEnv:             "map[string]string"
+      hfCacheSize:          "string  | default=1000Gi"   # per node; a node stages its whole checkpoint unless streaming
+      shmSize:              "string  | default=16Gi"
+    status:
+      ready:             "${lws.status.?readyReplicas.orValue(0) > 0 ? 'True' : 'False'}"
+      availableReplicas: ${lws.status.?readyReplicas.orValue(0)}
+      endpoint:          "${service.metadata.name}.${service.metadata.namespace}.svc.cluster.local:8000"
+
+  resources:
+    - id: platformConfig
+      externalRef:
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: platform-config
+
+    # spec.extraEnv for the vLLM containers (envFrom), as in the vLLM tier.
+    - id: env
+      template:
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: ${schema.metadata.name}-mn-env
+          labels:
+            app.kubernetes.io/name: ${schema.metadata.name}
+            ai-platform/serving-mode: multi-node
+        data: ${schema.spec.?extraEnv.orValue({})}
+
+    # The leader's API. Not named like the LeaderWorkerSet: LWS creates a
+    # headless Service of that name for the pods' DNS (LWS_LEADER_ADDRESS), and
+    # cannot when another Service holds the name.
+    - id: service
+      template:
+        apiVersion: v1
+        kind: Service
+        metadata:
+          name: ${schema.metadata.name}-mn-api
+          labels:
+            app.kubernetes.io/name: ${schema.metadata.name}
+            ai-platform/serving-mode: multi-node
+        spec:
+          selector:
+            leaderworkerset.sigs.k8s.io/name: ${schema.metadata.name}-mn
+            leaderworkerset.sigs.k8s.io/worker-index: "0"
+          ports:
+            - name: http
+              port: 8000
+              targetPort: 8000
+
+    - id: lws
+      readyWhen:
+        - ${lws.status.?readyReplicas.orValue(0) > 0}
+      template:
+        apiVersion: leaderworkerset.x-k8s.io/v1
+        kind: LeaderWorkerSet
+        metadata:
+          name: ${schema.metadata.name}-mn
+          labels:
+            app.kubernetes.io/name: ${schema.metadata.name}
+            ai-platform/serving-mode: multi-node
+          annotations:
+            # All pods of a group in one zone, one group per zone. (LWS v1.0.0
+            # has no spec.placementPolicy; the annotation is its equivalent.)
+            leaderworkerset.sigs.k8s.io/exclusive-topology: topology.kubernetes.io/zone
+        spec:
+          replicas: ${schema.spec.replicas}
+          leaderWorkerTemplate:
+            size: ${schema.spec.nodes}
+            restartPolicy: RecreateGroupAfterStart
+            leaderTemplate:
+              metadata:
+                labels:
+                  app.kubernetes.io/name: ${schema.metadata.name}
+                  ai-platform/serving-mode: multi-node
+                annotations:
+                  karpenter.sh/do-not-disrupt: "true"
+              spec:
+                serviceAccountName: inference-worker
+                # Always gpu-inference (the gpu-large nodes carry the same label), plus
+                # an exact instance-type pin when spec.instanceType is set.
+                nodeSelector: '${schema.spec.efaPerNode > 0 ? (schema.spec.?instanceType.orValue("") != "" ? {"workload-type": "gpu-inference", "node.kubernetes.io/instance-type": schema.spec.?instanceType.orValue(""), "ai-platform/efa": "present"} : {"workload-type": "gpu-inference", "ai-platform/efa": "present"}) : (schema.spec.?instanceType.orValue("") != "" ? {"workload-type": "gpu-inference", "node.kubernetes.io/instance-type": schema.spec.?instanceType.orValue("")} : {"workload-type": "gpu-inference"})}'
+                tolerations:
+                  - key: nvidia.com/gpu
+                    operator: Exists
+                    effect: NoSchedule
+                affinity:
+                  nodeAffinity:
+                    requiredDuringSchedulingIgnoredDuringExecution:
+                      nodeSelectorTerms:
+                        # The per-GPU memory floor, and the GPU types the model's recipe documents
+                        # (spec.gpuNames, Karpenter's instance-gpu-name, e.g. h200): when set,
+                        # Karpenter chooses among those types only. Built in CEL so a model
+                        # without gpuNames renders exactly the one expression it had.
+                        - matchExpressions: '${[{"key": "karpenter.k8s.aws/instance-gpu-memory", "operator": "Gt", "values": [string(schema.spec.minVramPerGpuGiB > 0 ? ((schema.spec.minVramPerGpuGiB - 1) * 1024) - 1 : 0)]}] + (size(schema.spec.?gpuNames.orValue([])) > 0 ? [{"key": "karpenter.k8s.aws/instance-gpu-name", "operator": "In", "values": schema.spec.?gpuNames.orValue([])}] : [])}'
+                initContainers:
+                  - name: hf-cache-download
+                    image: peakcom/s5cmd:v2.3.0
+                    env:
+                      - name: MODEL_ID
+                        value: ${schema.spec.model}
+                      - name: CACHE_BUCKET
+                        value: ${platformConfig.data.?modelCacheBucket.orValue("")}
+                      - name: AWS_REGION
+                        value: ${platformConfig.data.?region.orValue("us-east-1")}
+                    command:
+                      - sh
+                      - -c
+                      - |
+                        set -u
+                        if [ -z "$CACHE_BUCKET" ]; then
+                          echo "modelCacheBucket not configured — vLLM will download from HF."
+                          exit 0
+                        fi
+                        PREFIX="hf/$MODEL_ID"
+                        LOCAL="/hf-cache/hub/models--$(echo "$MODEL_ID" | sed 's#/#--#g')"
+                        if /s5cmd ls "s3://$CACHE_BUCKET/$PREFIX/" >/dev/null 2>&1; then
+                          echo "Cache hit — syncing to $LOCAL"
+                          mkdir -p "$LOCAL"
+                          /s5cmd sync "s3://$CACHE_BUCKET/$PREFIX/*" "$LOCAL/" || { echo "Partial sync — wiping"; rm -rf "$LOCAL"; }
+                        else
+                          echo "Cache miss for $MODEL_ID — vLLM will download from HF."
+                        fi
+                    volumeMounts:
+                      - name: hf-cache
+                        mountPath: /hf-cache
+                containers:
+                  - name: vllm
+                    image: '${schema.spec.?image.orValue("") != "" ? schema.spec.?image.orValue("") : platformConfig.data.?vllmImage.orValue(schema.spec.vllmImage)}'
+                    command: ["vllm", "serve"]
+                    # The same engine on every node: --node-rank is this pod's place in the
+                    # group (LWS injects LWS_WORKER_INDEX and LWS_LEADER_ADDRESS).
+                    args: >-
+                      ${[(schema.spec.streamFromCache && platformConfig.data.?modelCacheBucket.orValue("") != "" ? "s3://" + platformConfig.data.?modelCacheBucket.orValue("") + "/weights/" + schema.spec.model : schema.spec.model),
+                         "--served-model-name", schema.spec.model,
+                         "--tensor-parallel-size", string(schema.spec.tensorParallelSize > 0 ? schema.spec.tensorParallelSize : schema.spec.gpuCount),
+                         "--pipeline-parallel-size", string(schema.spec.pipelineParallelSize > 0 ? schema.spec.pipelineParallelSize : schema.spec.nodes),
+                         "--nnodes", string(schema.spec.nodes), "--node-rank", "$(LWS_WORKER_INDEX)", "--master-addr", "$(LWS_LEADER_ADDRESS)",
+                         "--max-model-len", string(schema.spec.maxModelLen),
+                         "--gpu-memory-utilization", "0.9",
+                         "--port", "8000",
+                         "--disable-access-log-for-endpoints=/health,/metrics,/v1/models"]
+                      + (schema.spec.?toolCallParser.orValue("") != "" ? ["--enable-auto-tool-choice", "--tool-call-parser", schema.spec.?toolCallParser.orValue("")] : [])
+                      + (schema.spec.expertParallel ? ["--enable-expert-parallel"] : [])
+                      + (schema.spec.?quantization.orValue("") != "" ? ["--quantization", schema.spec.?quantization.orValue("")] : [])
+                      + (schema.spec.?kvCacheDtype.orValue("") != "" ? ["--kv-cache-dtype", schema.spec.?kvCacheDtype.orValue("")] : [])
+                      + (schema.spec.?reasoningParser.orValue("") != "" ? ["--reasoning-parser", schema.spec.?reasoningParser.orValue("")] : [])
+                      + (schema.spec.streamFromCache && platformConfig.data.?modelCacheBucket.orValue("") != "" ? ["--load-format", "runai_streamer", "--model-loader-extra-config", '{"distributed":true}'] : [])
+                      + schema.spec.?extraArgs.orValue([])}
+                    env:
+                      - name: HF_TOKEN
+                        valueFrom:
+                          secretKeyRef:
+                            name: hf-token
+                            key: token
+                            optional: true
+                      - name: HF_HOME
+                        value: /hf-cache
+                      - name: HF_HUB_ENABLE_HF_TRANSFER
+                        value: "1"
+                      # No hugepages are requested; libfabric's EFA provider then uses
+                      # ordinary pages for its buffers instead of failing to map hugepages.
+                      - name: FI_EFA_USE_HUGE_PAGE
+                        value: "0"
+                      # NCCL looks for its network plugin as libnccl-net.so on the
+                      # library path; the vLLM image ships aws-ofi-nccl elsewhere, so
+                      # without this NCCL runs the pipeline stages over TCP sockets.
+                      # Found on a live two-node group (2026-12-03): with it, NCCL
+                      # logs "via NET/Libfabric". An image without the plugin falls
+                      # back to sockets; so does a group without EFA ("" = default).
+                      - name: NCCL_NET_PLUGIN
+                        value: "${schema.spec.efaPerNode > 0 ? '/opt/amazon/ofi-nccl/lib/libnccl-net-ofi.so' : ''}"
+                      - name: FI_PROVIDER
+                        value: efa
+                    envFrom:
+                      - configMapRef:
+                          name: ${env.metadata.name}
+                    ports:
+                      - name: http
+                        containerPort: 8000
+                    # Ready once the whole group has loaded the model and serves.
+                    readinessProbe:
+                      httpGet:
+                        path: /health
+                        port: 8000
+                      initialDelaySeconds: 30
+                      periodSeconds: 15
+                      failureThreshold: 80
+                    # EFA (efaPerNode > 0) registers memory with the adapter.
+                    securityContext:
+                      capabilities:
+                        add: ["IPC_LOCK"]
+                    resources:
+                      requests: '${schema.spec.efaPerNode > 0 ? {"nvidia.com/gpu": string(schema.spec.gpuCount), "vpc.amazonaws.com/efa": string(schema.spec.efaPerNode), "cpu": schema.spec.workerCpu, "memory": schema.spec.workerMemory} : {"nvidia.com/gpu": string(schema.spec.gpuCount), "cpu": schema.spec.workerCpu, "memory": schema.spec.workerMemory}}'
+                      limits: '${schema.spec.efaPerNode > 0 ? {"nvidia.com/gpu": string(schema.spec.gpuCount), "vpc.amazonaws.com/efa": string(schema.spec.efaPerNode), "cpu": schema.spec.workerCpu, "memory": schema.spec.workerMemory} : {"nvidia.com/gpu": string(schema.spec.gpuCount), "cpu": schema.spec.workerCpu, "memory": schema.spec.workerMemory}}'
+                    volumeMounts:
+                      - name: hf-cache
+                        mountPath: /hf-cache
+                      - name: shm
+                        mountPath: /dev/shm
+                volumes:
+                  - name: hf-cache
+                    emptyDir:
+                      sizeLimit: ${schema.spec.hfCacheSize}
+                  - name: shm
+                    emptyDir:
+                      medium: Memory
+                      sizeLimit: ${schema.spec.shmSize}
+            workerTemplate:
+              metadata:
+                labels:
+                  app.kubernetes.io/name: ${schema.metadata.name}
+                  ai-platform/serving-mode: multi-node
+                annotations:
+                  karpenter.sh/do-not-disrupt: "true"
+              spec:
+                serviceAccountName: inference-worker
+                # Always gpu-inference (the gpu-large nodes carry the same label), plus
+                # an exact instance-type pin when spec.instanceType is set.
+                nodeSelector: '${schema.spec.efaPerNode > 0 ? (schema.spec.?instanceType.orValue("") != "" ? {"workload-type": "gpu-inference", "node.kubernetes.io/instance-type": schema.spec.?instanceType.orValue(""), "ai-platform/efa": "present"} : {"workload-type": "gpu-inference", "ai-platform/efa": "present"}) : (schema.spec.?instanceType.orValue("") != "" ? {"workload-type": "gpu-inference", "node.kubernetes.io/instance-type": schema.spec.?instanceType.orValue("")} : {"workload-type": "gpu-inference"})}'
+                tolerations:
+                  - key: nvidia.com/gpu
+                    operator: Exists
+                    effect: NoSchedule
+                affinity:
+                  nodeAffinity:
+                    requiredDuringSchedulingIgnoredDuringExecution:
+                      nodeSelectorTerms:
+                        # The per-GPU memory floor, and the GPU types the model's recipe documents
+                        # (spec.gpuNames, Karpenter's instance-gpu-name, e.g. h200): when set,
+                        # Karpenter chooses among those types only. Built in CEL so a model
+                        # without gpuNames renders exactly the one expression it had.
+                        - matchExpressions: '${[{"key": "karpenter.k8s.aws/instance-gpu-memory", "operator": "Gt", "values": [string(schema.spec.minVramPerGpuGiB > 0 ? ((schema.spec.minVramPerGpuGiB - 1) * 1024) - 1 : 0)]}] + (size(schema.spec.?gpuNames.orValue([])) > 0 ? [{"key": "karpenter.k8s.aws/instance-gpu-name", "operator": "In", "values": schema.spec.?gpuNames.orValue([])}] : [])}'
+                initContainers:
+                  - name: hf-cache-download
+                    image: peakcom/s5cmd:v2.3.0
+                    env:
+                      - name: MODEL_ID
+                        value: ${schema.spec.model}
+                      - name: CACHE_BUCKET
+                        value: ${platformConfig.data.?modelCacheBucket.orValue("")}
+                      - name: AWS_REGION
+                        value: ${platformConfig.data.?region.orValue("us-east-1")}
+                    command:
+                      - sh
+                      - -c
+                      - |
+                        set -u
+                        if [ -z "$CACHE_BUCKET" ]; then
+                          echo "modelCacheBucket not configured — vLLM will download from HF."
+                          exit 0
+                        fi
+                        PREFIX="hf/$MODEL_ID"
+                        LOCAL="/hf-cache/hub/models--$(echo "$MODEL_ID" | sed 's#/#--#g')"
+                        if /s5cmd ls "s3://$CACHE_BUCKET/$PREFIX/" >/dev/null 2>&1; then
+                          echo "Cache hit — syncing to $LOCAL"
+                          mkdir -p "$LOCAL"
+                          /s5cmd sync "s3://$CACHE_BUCKET/$PREFIX/*" "$LOCAL/" || { echo "Partial sync — wiping"; rm -rf "$LOCAL"; }
+                        else
+                          echo "Cache miss for $MODEL_ID — vLLM will download from HF."
+                        fi
+                    volumeMounts:
+                      - name: hf-cache
+                        mountPath: /hf-cache
+                containers:
+                  - name: vllm
+                    image: '${schema.spec.?image.orValue("") != "" ? schema.spec.?image.orValue("") : platformConfig.data.?vllmImage.orValue(schema.spec.vllmImage)}'
+                    command: ["vllm", "serve"]
+                    # The same engine on every node: --node-rank is this pod's place in the
+                    # group (LWS injects LWS_WORKER_INDEX and LWS_LEADER_ADDRESS). Workers are --headless: no API server, the leader serves.
+                    args: >-
+                      ${[(schema.spec.streamFromCache && platformConfig.data.?modelCacheBucket.orValue("") != "" ? "s3://" + platformConfig.data.?modelCacheBucket.orValue("") + "/weights/" + schema.spec.model : schema.spec.model),
+                         "--served-model-name", schema.spec.model,
+                         "--tensor-parallel-size", string(schema.spec.tensorParallelSize > 0 ? schema.spec.tensorParallelSize : schema.spec.gpuCount),
+                         "--pipeline-parallel-size", string(schema.spec.pipelineParallelSize > 0 ? schema.spec.pipelineParallelSize : schema.spec.nodes),
+                         "--nnodes", string(schema.spec.nodes), "--node-rank", "$(LWS_WORKER_INDEX)", "--master-addr", "$(LWS_LEADER_ADDRESS)",
+                         "--max-model-len", string(schema.spec.maxModelLen),
+                         "--gpu-memory-utilization", "0.9",
+                         "--port", "8000",
+                         "--disable-access-log-for-endpoints=/health,/metrics,/v1/models"]
+                      + (schema.spec.?toolCallParser.orValue("") != "" ? ["--enable-auto-tool-choice", "--tool-call-parser", schema.spec.?toolCallParser.orValue("")] : [])
+                      + (schema.spec.expertParallel ? ["--enable-expert-parallel"] : [])
+                      + (schema.spec.?quantization.orValue("") != "" ? ["--quantization", schema.spec.?quantization.orValue("")] : [])
+                      + (schema.spec.?kvCacheDtype.orValue("") != "" ? ["--kv-cache-dtype", schema.spec.?kvCacheDtype.orValue("")] : [])
+                      + (schema.spec.?reasoningParser.orValue("") != "" ? ["--reasoning-parser", schema.spec.?reasoningParser.orValue("")] : [])
+                      + (schema.spec.streamFromCache && platformConfig.data.?modelCacheBucket.orValue("") != "" ? ["--load-format", "runai_streamer", "--model-loader-extra-config", '{"distributed":true}'] : [])
+                      + ["--headless"]
+                      + schema.spec.?extraArgs.orValue([])}
+                    env:
+                      - name: HF_TOKEN
+                        valueFrom:
+                          secretKeyRef:
+                            name: hf-token
+                            key: token
+                            optional: true
+                      - name: HF_HOME
+                        value: /hf-cache
+                      - name: HF_HUB_ENABLE_HF_TRANSFER
+                        value: "1"
+                      # No hugepages are requested; libfabric's EFA provider then uses
+                      # ordinary pages for its buffers instead of failing to map hugepages.
+                      - name: FI_EFA_USE_HUGE_PAGE
+                        value: "0"
+                      # NCCL looks for its network plugin as libnccl-net.so on the
+                      # library path; the vLLM image ships aws-ofi-nccl elsewhere, so
+                      # without this NCCL runs the pipeline stages over TCP sockets.
+                      # Found on a live two-node group (2026-12-03): with it, NCCL
+                      # logs "via NET/Libfabric". An image without the plugin falls
+                      # back to sockets; so does a group without EFA ("" = default).
+                      - name: NCCL_NET_PLUGIN
+                        value: "${schema.spec.efaPerNode > 0 ? '/opt/amazon/ofi-nccl/lib/libnccl-net-ofi.so' : ''}"
+                      - name: FI_PROVIDER
+                        value: efa
+                    envFrom:
+                      - configMapRef:
+                          name: ${env.metadata.name}
+                    ports:
+                      - name: http
+                        containerPort: 8000
+                    # EFA (efaPerNode > 0) registers memory with the adapter.
+                    securityContext:
+                      capabilities:
+                        add: ["IPC_LOCK"]
+                    resources:
+                      requests: '${schema.spec.efaPerNode > 0 ? {"nvidia.com/gpu": string(schema.spec.gpuCount), "vpc.amazonaws.com/efa": string(schema.spec.efaPerNode), "cpu": schema.spec.workerCpu, "memory": schema.spec.workerMemory} : {"nvidia.com/gpu": string(schema.spec.gpuCount), "cpu": schema.spec.workerCpu, "memory": schema.spec.workerMemory}}'
+                      limits: '${schema.spec.efaPerNode > 0 ? {"nvidia.com/gpu": string(schema.spec.gpuCount), "vpc.amazonaws.com/efa": string(schema.spec.efaPerNode), "cpu": schema.spec.workerCpu, "memory": schema.spec.workerMemory} : {"nvidia.com/gpu": string(schema.spec.gpuCount), "cpu": schema.spec.workerCpu, "memory": schema.spec.workerMemory}}'
+                    volumeMounts:
+                      - name: hf-cache
+                        mountPath: /hf-cache
+                      - name: shm
+                        mountPath: /dev/shm
+                volumes:
+                  - name: hf-cache
+                    emptyDir:
+                      sizeLimit: ${schema.spec.hfCacheSize}
+                  - name: shm
+                    emptyDir:
+                      medium: Memory
+                      sizeLimit: ${schema.spec.shmSize}

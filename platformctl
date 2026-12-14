@@ -9,6 +9,8 @@
 #   ./platformctl allow-ip [ENV] [--ip CIDR] [--keep]  Allow your current IP on the EKS API (run when your IP changes)
 #   ./platformctl edge    [MODE] [ENV] Choose the public front door: cloudfront | domain | tunnel
 #   ./platformctl new-model MODEL [..] Right-size a model + scaffold its serving YAML (VLLMEndpoint/LLMDEndpoint)
+#   ./platformctl cache-model MODEL [--revision REV] [--no-wait]  Copy a model into the S3 model cache so it is streamed, not downloaded
+#   ./platformctl capacity TYPE [--count N] [--hours H] [--ends-within-days D]  Capacity Block offerings + reservations for a GPU type (read-only)
 #   ./platformctl onboard-team NAME [..] Scaffold an AITeam YAML (namespace + GPU quota + budget + scoped key) for a new team
 #   ./platformctl upgrade [ENV] [--to TAG] [--plan-only] [--yes] [--allow-replace ADDR]...  Upgrade to the newest release, one release at a time (see UPGRADING.md)
 #   ./platformctl down    [ENV] [--purge]  Tear down infra; --purge also deletes the env definition (tfvars + workspaces)
@@ -79,7 +81,8 @@ resolve_env() {
 # nested in shared_config (grep by exact key name; both are simple "..." values).
 tfvar_region() { grep -E '^[[:space:]]*region[[:space:]]*=' "${TF_DIR}/00.global/vars/${1}.tfvars" 2>/dev/null | head -1 | sed -E 's/^[^"]*"([^"]*)".*/\1/' || true; }
 tfvar_prefix() { grep -E '^[[:space:]]*resources_prefix[[:space:]]*=' "${TF_DIR}/00.global/vars/${1}.tfvars" 2>/dev/null | head -1 | sed -E 's/^[^"]*"([^"]*)".*/\1/' || true; }
-tfvar_kubernetes_version() { grep -E '^[[:space:]]*kubernetes_version[[:space:]]*=' "${TF_DIR}/00.global/vars/${1}.tfvars" 2>/dev/null | head -1 | sed -E 's/^[^"]*"([^"]*)".*/\1/'; }
+tfvar_kubernetes_version() { grep -E '^[[:space:]]*kubernetes_version[[:space:]]*=' "${TF_DIR}/00.global/vars/${1}.tfvars" 2>/dev/null | head -1 | sed -E 's/^[^"]*"([^"]*)".*/\1/' || true; }
+tfvar_gitops_revision() { grep -E '^[[:space:]]*gitops_revision[[:space:]]*=' "${TF_DIR}/00.global/vars/${1}.tfvars" 2>/dev/null | head -1 | sed -E 's/^[^"]*"([^"]*)".*/\1/' || true; }
 # Cluster name convention (locals.tf: "${resources_prefix}-${workspace}").
 cluster_of() { local p; p="$(tfvar_prefix "$1")"; echo "${p:+${p}-}$1"; }
 
@@ -105,6 +108,53 @@ _context_is_cluster() {
   return 1
 }
 
+# Commands that change or follow a deployment must use the env's cluster. The
+# env's tfvars name it, and ./platformctl use names the kubectl context after
+# the env. Refuse a different context instead of acting on a look-alike cluster
+# in another region or account. Without kubectl nothing can reach any cluster
+# (a deploy is then the git push alone), so there is nothing to refuse.
+_require_current_cluster() {
+  local env="$1" cluster="$2" cur
+  command -v kubectl >/dev/null 2>&1 || return 0
+  cur="$(kubectl config current-context 2>/dev/null || true)"
+  if [ "$cur" != "$env" ] || ! _context_is_cluster "$env" "$cluster"; then
+    die "kubectl context '${cur:-none}' is not this env's cluster (${cluster}).
+  Run: ./platformctl use ${env}"
+  fi
+}
+
+# A deploy pushes the whole branch. Refuse to send unrelated unpushed commits
+# or to push a branch Argo CD is not configured to sync.
+check_gitops_push_safe() {
+  local expected="${1:-}" branch upstream ahead
+  branch="$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null)" \
+    || die "not inside a git repository"
+  if [ -n "$expected" ] && [ "$branch" != "$expected" ]; then
+    die "current branch is '${branch}', but this env's gitops_revision is '${expected}'.
+  Switch to the branch Argo CD syncs, then run the deploy again."
+  fi
+  upstream="$(git -C "$REPO_ROOT" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)" \
+    || die "branch '${branch}' has no upstream. Set it to the GitOps branch first:
+  git branch --set-upstream-to=origin/${expected:-$branch} ${branch}"
+  ahead="$(git -C "$REPO_ROOT" rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)"
+  if [ "${ahead:-0}" -gt 0 ]; then
+    warn "branch '${branch}' has ${ahead} commit(s) that are not on ${upstream}:"
+    git -C "$REPO_ROOT" log --format='    %h %s' '@{u}..HEAD' >&2
+    die "push or move those commits first — a deploy must send only the generated manifest."
+  fi
+  git -C "$REPO_ROOT" merge-base --is-ancestor '@{u}' HEAD 2>/dev/null \
+    || die "branch '${branch}' is behind or has diverged from ${upstream}.
+  Bring it up to date first: git pull --no-rebase"
+}
+
+# Where resolve_env "" found the env, for messages: PLATFORM_ENV wins over
+# `use`, so an exported PLATFORM_ENV can hide the env `use` set.
+env_source() {
+  if [ -n "${PLATFORM_ENV:-}" ]; then echo "\$PLATFORM_ENV"
+  elif [ -s "$ACTIVE_ENV_FILE" ]; then echo "./platformctl use"
+  else echo "the deployed Terraform workspace"; fi
+}
+
 # Warn (never switch — safest) when the current kubectl context is not the
 # resolved env's cluster. status/tunnel act on the CURRENT context.
 warn_context_mismatch() {
@@ -115,8 +165,13 @@ warn_context_mismatch() {
   cur="$(kubectl config view --minify -o jsonpath='{.clusters[0].name}' 2>/dev/null | awk -F/ '{print $NF}')"
   [ -n "$cur" ] || return 0
   [ "$cur" = "$want" ] && return 0
-  warn "active env is '${env}' (cluster ${want}) but the kubectl context points at '${cur}'.
+  if [ -z "${1:-}" ] && [ -n "${PLATFORM_ENV:-}" ]; then
+    warn "active env is '${env}' (from \$PLATFORM_ENV in this shell) but the kubectl context points at '${cur}'.
+  PLATFORM_ENV wins over ./platformctl use. Drop it with: unset PLATFORM_ENV"
+  else
+    warn "active env is '${env}' (cluster ${want}, from $(env_source)) but the kubectl context points at '${cur}'.
   status/tunnel act on the CURRENT context — align them with: ./platformctl use ${env}"
+  fi
 }
 
 need_env() {
@@ -152,6 +207,54 @@ check_env_name_length() {
   die "env name '${env}' is too long: cluster '${cluster}' makes the node group prefix '${prefix}' ${#prefix} characters (EKS allows 37). Use at most ${max} characters for the env name."
 }
 
+# `up` builds the AWS side, then reaches the cluster's Kubernetes API from this
+# machine (Helm, kubectl). The public API endpoint answers only the CIDRs in
+# cluster_endpoint_public_access_cidrs, so an IP not in that list fails about 20
+# minutes in, as a timeout that does not name the cause. Check it up front.
+# PLATFORM_SKIP_IP_CHECK=1 skips it (e.g. a proxy whose egress IP differs).
+_public_ip() { curl -fsS --max-time 10 https://checkip.amazonaws.com 2>/dev/null | tr -d '[:space:]'; }
+
+# Prints "in", "out <cidrs>", or "none" (no list set) for IP $2 against the
+# cluster_endpoint_public_access_cidrs in tfvars file $1.
+_allowlist_verdict() {
+  python3 -I - "$1" "$2" <<'PY'
+import ipaddress, re, sys
+text = re.sub(r"(#|//).*", "", open(sys.argv[1], encoding="utf-8").read())
+m = re.search(r"^\s*cluster_endpoint_public_access_cidrs\s*=\s*\[(.*?)\]", text, flags=re.S | re.M)
+cidrs = re.findall(r'"([^"]+)"', m.group(1)) if m else []
+nets = []
+for c in cidrs:
+    try:
+        nets.append(ipaddress.ip_network(c, strict=False))
+    except ValueError:
+        pass
+if not nets:
+    print("none")  # unset or placeholder: Terraform's plan-time check explains it
+else:
+    ip = ipaddress.ip_address(sys.argv[2])
+    print("in" if any(ip in n for n in nets) else "out " + ", ".join(cidrs))
+PY
+}
+
+check_api_allowlist() {
+  local env="$1" f ip verdict
+  f="${TF_DIR}/00.global/vars/${env}.tfvars"
+  [ "${PLATFORM_SKIP_IP_CHECK:-0}" = "1" ] && return 0
+  # A private endpoint is reached from inside the VPC; the allowlist does not apply.
+  sed 's/#.*//' "$f" | grep -qE '^[[:space:]]*private_eks_cluster[[:space:]]*=[[:space:]]*true' && return 0
+  command -v python3 >/dev/null 2>&1 || { warn "python3 not found; skipping the EKS API allowlist check"; return 0; }
+  ip="$(_public_ip || true)"
+  [ -n "$ip" ] || { warn "could not detect your public IP; skipping the EKS API allowlist check"; return 0; }
+  verdict="$(_allowlist_verdict "$f" "$ip")" || { warn "could not read cluster_endpoint_public_access_cidrs; skipping the EKS API allowlist check"; return 0; }
+  case "$verdict" in
+    out*) die "your public IP ${ip} is not in the EKS API allowlist of '${env}' (${verdict#out }).
+  Terraform would create the cluster, then time out reaching its Kubernetes API.
+  Fix, cluster already created:  ./platformctl allow-ip ${env} --keep   (then re-run up)
+  Fix, new environment:          add \"${ip}/32\" to cluster_endpoint_public_access_cidrs in ${f#"$REPO_ROOT"/}
+  (PLATFORM_SKIP_IP_CHECK=1 skips this check, e.g. behind a proxy with another egress IP.)" ;;
+  esac
+}
+
 # A fresh install records the release it was built from (see _release_marker_get),
 # so its first upgrade starts from the right one. Best-effort, and never over an
 # existing record: on an installed env only a completed `upgrade` moves it.
@@ -168,15 +271,98 @@ _up_record_release() {
   _release_marker_set "$env" "$rel" "$(git -C "$REPO_ROOT" rev-parse "$rev" 2>/dev/null || echo unknown)" || true
 }
 
+# ---- the S3 model cache across teardowns ------------------------------------ #
+# The cache (s3://<cluster>-<account>-model-cache) holds model weights copied
+# once (platformctl cache-model): a large model's copy takes an hour (Ergo,
+# 626 GB). `down` keeps it unless the operator says otherwise, by taking its
+# bucket out of the Terraform state; the next `up` of the environment adopts
+# it again (TF_VAR_adopt_model_cache_bucket, import blocks in capabilities.tf).
+# The bucket policy (TLS only) stays on a kept bucket; `up` writes it again
+# instead of importing it.
+MODEL_CACHE_TF_ADDRS=(
+  'aws_s3_bucket.model_cache[0]'
+  'aws_s3_bucket_public_access_block.model_cache[0]'
+  'aws_s3_bucket_server_side_encryption_configuration.model_cache[0]'
+  'aws_s3_bucket_lifecycle_configuration.model_cache[0]'
+  'aws_s3_bucket_policy.model_cache[0]'
+)
+
+# Terraform in the cluster module, on the env's workspace and backend.
+_cluster_tf() {
+  local env="$1"; shift
+  make -C "$TF_DIR" init tf-select-ws MODULE="./${CLUSTER_STAGE}" ENVIRONMENT="$env" >/dev/null 2>&1 || return 1
+  terraform -chdir="${TF_DIR}/${CLUSTER_STAGE}" "$@"
+}
+
+# The model cache bucket the env's state manages: prints its name, or nothing
+# when the state has no cache. Fails (1) when the state cannot be read (no
+# credentials, no backend), which is not the same as "no cache".
+_state_model_cache_bucket() {
+  local listed shown
+  listed="$(_cluster_tf "$1" state list 2>/dev/null)" || return 1
+  grep -qxF 'aws_s3_bucket.model_cache[0]' <<<"$listed" || return 0
+  shown="$(_cluster_tf "$1" state show -no-color 'aws_s3_bucket.model_cache[0]' 2>/dev/null)" || return 1
+  sed -nE 's/^[[:space:]]*bucket[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' <<<"$shown" | head -1
+}
+
+# Before a teardown: keep the model cache (default) or delete it with the
+# cluster. PLATFORM_DELETE_MODEL_CACHE=1 / =0 decides without asking (E2E);
+# without it a terminal is asked, and anything else keeps the cache.
+_down_model_cache() {
+  local env="$1" bucket summary answer
+  # Unknown is not "no cache": the destroy would delete a cache it still holds.
+  bucket="$(_state_model_cache_bucket "$env")" \
+    || die "Could not read the Terraform state of '${env}' to find its S3 model cache, so nothing was changed. Check the AWS credentials and run './platformctl down ${env}' again."
+  [ -n "$bucket" ] || return 0
+  summary="$(aws s3 ls "s3://${bucket}" --recursive --summarize 2>/dev/null \
+    | awk '/Total Objects/{o=$3} /Total Size/{s=$3} END{printf "%d objects, %.1f GB", o, s/1e9}')"
+  case "${PLATFORM_DELETE_MODEL_CACHE:-}" in
+    1|true|yes) answer=y ;;
+    0|false|no) answer=n ;;
+    *)
+      if [ -t 0 ]; then
+        read -r -p "Also delete the S3 model cache s3://${bucket} (${summary})? Kept, the next './platformctl up ${env}' uses it again. [y/N] " answer || answer=n
+      else
+        answer=n
+      fi ;;
+  esac
+  case "$answer" in
+    y|Y|yes|YES)
+      warn "The model cache s3://${bucket} (${summary}) is deleted with the cluster." ;;
+    *)
+      local addr
+      for addr in "${MODEL_CACHE_TF_ADDRS[@]}"; do
+        _cluster_tf "$env" state rm "$addr" >/dev/null 2>&1 || true
+      done
+      ok "Keeping the model cache s3://${bucket} (${summary}); the next './platformctl up ${env}' uses it again. To delete it later: aws s3 rb s3://${bucket} --force" ;;
+  esac
+}
+
+# Before an `up`: adopt a model cache bucket a teardown kept.
+_up_adopt_model_cache() {
+  local env="$1" account bucket
+  account="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)" || return 0
+  bucket="$(cluster_of "$env")-${account}-model-cache"
+  aws s3api head-bucket --bucket "$bucket" >/dev/null 2>&1 || return 0
+  local in_state
+  in_state="$(_state_model_cache_bucket "$env")" || return 0   # state unreadable: adopt nothing
+  if [ -z "$in_state" ]; then
+    log "Adopting the model cache s3://${bucket}, kept by an earlier teardown."
+    export TF_VAR_adopt_model_cache_bucket=true
+  fi
+}
+
 cmd_up() {
   local env; env=$(need_env "${1:-}" "up")
   # kubectl: the release record below, and every command after `up`, use it.
   need terraform; need aws; need make; need kubectl; require_tfvars "$env"; check_tfvars_filled "$env"; check_env_name_length "$env"; pin_region "$env"
+  check_api_allowlist "$env"
   log "Provisioning '${env}' — EKS + capabilities + Karpenter (takes a while)"
   # Explicit checks: when cmd_up is invoked in a `||` context
   # bash suppresses errexit inside the function, so a failed make would
   # otherwise fall through to the "Done" banner and return 0.
   make -C "$TF_DIR" bootstrap ENVIRONMENT="$env" || { warn "state backend bootstrap failed"; return 1; }
+  _up_adopt_model_cache "$env"
   make -C "$TF_DIR" apply-all ENVIRONMENT="$env" || { warn "terraform apply failed (see above)"; return 1; }
   # Terraform's own update-kubeconfig names the context after the cluster ARN.
   # The release record, `status --check` and `upgrade` look for one named after
@@ -300,7 +486,7 @@ _force_delete_stranded_pods() {
 
 _strip_teardown_finalizers() {
   local env="$1" kind r
-  for kind in ingress targetgroupbindings.elbv2.k8s.aws vllmendpoints.kro.run llmdendpoints.kro.run llmddisaggendpoints.kro.run aiteams.kro.run bedrockmodels.bedrock.ai-platform scaledobjects.keda.sh scaledjobs.keda.sh; do
+  for kind in ingress targetgroupbindings.elbv2.k8s.aws vllmendpoints.kro.run llmdendpoints.kro.run llmddisaggendpoints.kro.run multinodeendpoints.kro.run aiteams.kro.run bedrockmodels.bedrock.ai-platform scaledobjects.keda.sh scaledjobs.keda.sh; do
     for r in $(kubectl --context "$env" get "$kind" -A \
         -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}' 2>/dev/null); do
       [ -n "$r" ] || continue
@@ -444,7 +630,9 @@ _terminate_karpenter_orphans() {
 # clear anyway. Returns 0 when done, 1 on stall or cap; sets _WAIT_STATE to the
 # last signature and _WAIT_SECONDS to the time waited.
 _wait_progress() {
-  local probe="$1" cap="$2" stall="$3" interval="$4" waited=0 last="" since=0 cur
+  # Seconds are wall-clock (bash's SECONDS), not the sleeps: a round's probe
+  # can take longer than its sleep (an EKS token and a kubectl per node).
+  local probe="$1" cap="$2" stall="$3" interval="$4" waited=0 last="" since=0 cur t0=$SECONDS
   _WAIT_STATE="" _WAIT_SECONDS=0
   while :; do
     cur="$("$probe" 2>/dev/null)" || cur="?"
@@ -454,7 +642,7 @@ _wait_progress() {
     elif [ $((waited - since)) -ge "$stall" ]; then _WAIT_SECONDS=$waited; return 1; fi
     if [ "$waited" -ge "$cap" ]; then _WAIT_SECONDS=$waited; return 1; fi
     sleep "$interval"
-    waited=$((waited + interval))
+    waited=$((SECONDS - t0))
   done
 }
 
@@ -534,14 +722,14 @@ _drain_karpenter_nodes() {
 # True once no Karpenter NodeClaims remain; false after <timeout> seconds. An
 # unreadable list counts as "not yet".
 _karpenter_nodeclaims_gone() {
-  local env="$1" timeout="$2" interval="$3" waited=0 out
+  local env="$1" timeout="$2" interval="$3" waited=0 out t0=$SECONDS
   while :; do
     if out="$(kubectl --context "$env" --request-timeout=20s get nodeclaims.karpenter.sh -o name 2>/dev/null)" && [ -z "$out" ]; then
       return 0
     fi
     [ "$waited" -ge "$timeout" ] && return 1
     sleep "$interval"
-    waited=$((waited + interval))
+    waited=$((SECONDS - t0))      # wall-clock, see _wait_progress
   done
 }
 
@@ -598,7 +786,7 @@ _predown_drain() {
   log "Draining in-cluster resources so their controllers release AWS resources (ALB, etc.)…"
   kubectl --context "$env" delete applicationset --all -n argocd --wait=false >/dev/null 2>&1 || true
   kubectl --context "$env" delete application --all -n argocd --wait=false >/dev/null 2>&1 || true
-  kubectl --context "$env" delete vllmendpoints,llmdendpoints,llmddisaggendpoints,aiteams,bedrockmodels --all -A --wait=false >/dev/null 2>&1 || true
+  kubectl --context "$env" delete vllmendpoints,llmdendpoints,llmddisaggendpoints,multinodeendpoints,aiteams,bedrockmodels --all -A --wait=false >/dev/null 2>&1 || true
   kubectl --context "$env" delete ingress --all -A --wait=false >/dev/null 2>&1 || true
   # Deterministically remove the controller-managed ALB(s) too (best-effort here;
   # the teardown watchdog in cmd_down keeps doing this in a loop to beat the
@@ -633,6 +821,7 @@ cmd_down() {
   fi
   read -r -p "Type the environment name ('${env}') to confirm: " confirm
   [ "$confirm" = "$env" ] || die "confirmation mismatch — aborted (nothing changed)."
+  _down_model_cache "$env"
   # The CloudFront edge's data.aws_lb lookup fails once the ALB is drained (next
   # step), so disable the edge in the tfvars first: Terraform then drops the edge
   # resources + that data source from the destroy plan and clears them from state.
@@ -696,7 +885,7 @@ cmd_status() {
   kubectl get pods -n "$NS_PLATFORM" 2>/dev/null || true
   echo
   log "Serving endpoints (all namespaces)"
-  kubectl get vllmendpoints,llmdendpoints,llmddisaggendpoints,bedrockmodels -A 2>/dev/null || echo "  (none deployed)"
+  kubectl get vllmendpoints,llmdendpoints,llmddisaggendpoints,multinodeendpoints,bedrockmodels -A 2>/dev/null || echo "  (none deployed)"
 
   echo
   _status_access
@@ -788,7 +977,7 @@ _status_check() {
   else
     warn "No models registered in /v1/models yet — expected before you enroll one (not a failure). Add a self-hosted model with ./platformctl new-model, or a Bedrock model with ./platformctl new-model --source bedrock. Skipping the chat test."
   fi
-  if kubectl run pfcheck-langfuse --rm -i --restart=Never --image=curlimages/curl:8.23.0 -n "$NS_PLATFORM" --quiet -- \
+  if kubectl run pfcheck-langfuse --rm -i --restart=Never --image=curlimages/curl:8.24.0 -n "$NS_PLATFORM" --quiet -- \
        -fsS http://langfuse-web.ai-platform.svc.cluster.local:3000/api/public/health >/dev/null 2>&1; then
     ok "Langfuse tracing reachable"
   else
@@ -835,7 +1024,9 @@ _normalize_cidr() {
   local c="$1" ip pfx o
   case "$c" in */*) ip="${c%/*}"; pfx="${c#*/}" ;; *) ip="$c"; pfx=32 ;; esac
   [[ "$pfx" =~ ^[0-9]+$ ]] || return 1
-  [ "$pfx" -ge 1 ] && [ "$pfx" -le 32 ] || return 1
+  # /16 at the broadest, as the Terraform variable requires: 0.0.0.0/1 and
+  # 128.0.0.0/1 together are the whole internet without being 0.0.0.0/0.
+  [ "$pfx" -ge 16 ] && [ "$pfx" -le 32 ] || return 1
   [[ "$ip" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
   for o in "${BASH_REMATCH[@]:1}"; do [ "$o" -le 255 ] || return 1; done
   echo "${ip}/${pfx}"
@@ -896,7 +1087,7 @@ cmd_allow_ip() {
   fi
   local want="" c n
   for c in $given; do
-    n="$(_normalize_cidr "$c")" || die "'${c}' is not a valid IPv4/CIDR (and /0 is refused — never expose the API to the internet)."
+    n="$(_normalize_cidr "$c")" || die "'${c}' is not a valid IPv4/CIDR of /16 or narrower (broader ranges are refused — never expose the API to the internet)."
     want="${want:+${want} }${n}"
   done
 
@@ -1067,24 +1258,166 @@ _edge_set_tfvar() {
 
 # ---- new-model ------------------------------------------------------------- #
 
+# The env's S3 model cache bucket, from its platform-config ConfigMap. Read
+# only through the kubectl context named after the env, and only when that
+# context is the env's cluster; empty otherwise (no cluster, no access).
+model_cache_bucket() {
+  local env="$1"
+  command -v kubectl >/dev/null 2>&1 || return 0
+  _context_is_cluster "$env" "$(cluster_of "$env")" || return 0
+  # An unreachable cluster is not "no cache": say so (the model may well be
+  # cached), and go on without the bucket.
+  local out err rc=0
+  err="$(mktemp)"
+  out="$(kubectl --context "$env" get configmap platform-config -n inference \
+      -o jsonpath='{.data.modelCacheBucket}' --request-timeout=10s 2>"$err")" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    warn "cannot reach the cluster $(cluster_of "$env") (kubectl context '${env}'): going on without its model cache,
+  so a cached model shows as not cached. kubectl: $(tail -1 "$err")"
+    out=""
+  fi
+  rm -f "$err"
+  printf '%s' "$out"
+}
+
 cmd_new_model() {
   need python3
   [ "$#" -ge 1 ] || die "usage: platformctl new-model <hf-model-id> [flags]
-  e.g. platformctl new-model Qwen/Qwen2.5-3B-Instruct --seq 8192 --users 4"
+  e.g. platformctl new-model Qwen/Qwen2.5-1.5B-Instruct --seq 8192 --users 4"
   # The cluster's Kubernetes version decides which GPU families its NodePools
   # admit (g7 needs 1.37), so the sizing offers only what Karpenter can launch.
-  local env version
-  if [ -z "${PLATFORM_KUBERNETES_VERSION:-}" ] && env="$(resolve_env "" 2>/dev/null)"; then
-    version="$(tfvar_kubernetes_version "$env")"
-    [ -z "$version" ] || export PLATFORM_KUBERNETES_VERSION="$version"
+  # Its model cache bucket tells whether the weights can be streamed from S3.
+  # A command that changes or follows a deployment also needs the env's kubectl
+  # context; a preview is read-only and can use any (or no) cluster.
+  local env version bucket needs_cluster=0 gitop=0
+  case " $* " in
+    *" --deploy "*|*" --status "*|*" --status="*|*" --undeploy "*|*" --undeploy="*) needs_cluster=1 ;;
+  esac
+  case " $* " in
+    *" --deploy "*|*" --undeploy "*|*" --undeploy="*) gitop=1 ;;
+  esac
+  if env="$(resolve_env "" 2>/dev/null)"; then
+    [ -f "${TF_DIR}/00.global/vars/${env}.tfvars" ] || warn "env '${env}' (from $(env_source)) has no 00.global/vars/${env}.tfvars: sizing without
+  its region and Kubernetes version.$([ -n "${PLATFORM_ENV:-}" ] && echo " Drop the override with: unset PLATFORM_ENV")"
+    # The env's region, not the shell's: prices, Bedrock model ids and the
+    # check that the kubectl context is the env's cluster all depend on it.
+    pin_region "$env"
+    if [ -z "${PLATFORM_KUBERNETES_VERSION:-}" ]; then
+      version="$(tfvar_kubernetes_version "$env")"
+      [ -z "$version" ] || export PLATFORM_KUBERNETES_VERSION="$version"
+    fi
+    if [ "$needs_cluster" -eq 1 ]; then
+      _require_current_cluster "$env" "$(cluster_of "$env")"
+    fi
+    if [ "$gitop" -eq 1 ]; then
+      check_gitops_push_safe "$(tfvar_gitops_revision "$env")"
+    fi
+    # The env's own bucket wins over one left in the shell by another env.
+    bucket="$(model_cache_bucket "$env")"
+    [ -z "$bucket" ] || export PLATFORM_MODEL_CACHE_BUCKET="$bucket"
+  elif [ "$needs_cluster" -eq 1 ]; then
+    # Without an env there is no cluster to compare the kubectl context with,
+    # and the command would act on whichever one happens to be current.
+    die "cannot determine which environment to deploy to.
+  Select it first: ./platformctl use <env>   (or set PLATFORM_ENV=<env>)"
   fi
   exec python3 "${LIB_DIR}/recommend-instance.py" "$@"
+}
+
+# ---- cache-model ----------------------------------------------------------- #
+
+# Copy a Hugging Face model into the streaming layout of the env's S3 model
+# cache, so new-model writes streamFromCache and vLLM streams the weights into
+# GPU memory instead of downloading them. Runs as a Job in the cluster (no local
+# disk, the cloud's network), under the model-cache-writer service account. A
+# rerun keeps what an earlier run copied and verified.
+cmd_cache_model() {
+  local usage="usage: platformctl cache-model <hf-model-id> [--revision REV] [--no-wait]"
+  local model="${1:-}"
+  [ -n "$model" ] && [ "${model#-}" = "$model" ] || die "$usage"
+  shift
+  local revision="main" wait=1
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --revision) [ -n "${2:-}" ] || die "$usage"; revision="$2"; shift 2 ;;
+      --no-wait) wait=0; shift ;;
+      -h|--help) echo "$usage"; return 0 ;;
+      *) die "unknown flag: $1
+$usage" ;;
+    esac
+  done
+  need python3; need kubectl
+  local env cluster bucket manifest name
+  env="$(resolve_env "")" || die "no active environment: run ./platformctl use <env>"
+  pin_region "$env"
+  cluster="$(cluster_of "$env")"
+  _context_is_cluster "$env" "$cluster" \
+    || die "the kubectl context '$env' is not the cluster $cluster: run ./platformctl use $env"
+  bucket="$(model_cache_bucket "$env")"
+  [ -n "$bucket" ] || die "the cluster has no model cache bucket (platform-config modelCacheBucket in namespace inference)"
+  # A repo that cannot be cached (no safetensors) is refused here, with what to
+  # cache instead, before a Job starts (exit 3; other outcomes leave it to the Job).
+  local refusal="" rc=0
+  refusal="$(python3 "${LIB_DIR}/cache_model.py" check "$model" --revision "$revision" 2>&1 >/dev/null)" || rc=$?
+  [ "$rc" -ne 3 ] || die "cannot cache ${refusal#error: }"
+  manifest="$(python3 "${LIB_DIR}/cache_model.py" render "$model" --revision "$revision" --bucket "$bucket")" \
+    || die "cannot cache $model@$revision"
+  name="$(printf '%s' "$manifest" | python3 -c 'import json,sys; print(next(i["metadata"]["name"] for i in json.load(sys.stdin)["items"] if i["kind"]=="Job"))')"
+  # A Job's pod template cannot change: a finished copy of the same model and
+  # revision is replaced, a running one is left alone.
+  if [ -n "$(kubectl --context "$env" -n inference get job "$name" -o jsonpath='{.status.active}' 2>/dev/null || true)" ]; then
+    die "a copy of $model@$revision is already running: kubectl --context $env -n inference logs -f job/$name"
+  fi
+  kubectl --context "$env" -n inference delete job "$name" --ignore-not-found --wait=true >/dev/null
+  printf '%s' "$manifest" | kubectl --context "$env" apply -f - >/dev/null || die "could not start the copy job"
+  log "copying $model@$revision to s3://$bucket/weights/$model/ (Job $name in inference)"
+  if [ "$wait" -eq 0 ]; then
+    echo "  follow it:  kubectl --context $env -n inference logs -f job/$name"
+    return 0
+  fi
+  kubectl --context "$env" -n inference wait --for=condition=Ready pod -l "job-name=$name" --timeout=600s >/dev/null 2>&1 || true
+  kubectl --context "$env" -n inference logs -f "job/$name" || true
+  # The log stream ends with the first pod. The Job's conditions say how it
+  # ended (Complete or Failed); a retry after a failed pod has neither yet.
+  local outcome="" tries=0
+  while [ "$tries" -lt 30 ]; do
+    outcome="$(kubectl --context "$env" -n inference get job "$name" \
+      -o jsonpath='{.status.conditions[?(@.status=="True")].type}' 2>/dev/null || true)"
+    case " $outcome " in *" Complete "*|*" Failed "*) break ;; esac
+    tries=$((tries + 1)); sleep 2
+  done
+  case " $outcome " in
+    *" Complete "*) ok "$model is in the model cache. Run ./platformctl new-model $model again: it streams the weights from S3." ;;
+    *" Failed "*)
+      # podFailurePolicy: the copy refused the repo (the error above says why).
+      if [ "$(kubectl --context "$env" -n inference get job "$name" \
+             -o jsonpath='{.status.conditions[?(@.type=="Failed")].reason}' 2>/dev/null || true)" = "PodFailurePolicy" ]; then
+        die "the copy refused $model (the error above says why); a retry will not help"
+      fi
+      die "the copy failed: kubectl --context $env -n inference describe job $name" ;;
+    *) die "the copy has not finished yet (a retry may be running): kubectl --context $env -n inference logs -f job/$name" ;;
+  esac
+}
+
+# ---- capacity -------------------------------------------------------------- #
+
+# Capacity Block offerings and existing reservations for a GPU instance type, in
+# the active env's region, marked against the cluster's subnets. Read-only.
+cmd_capacity() {
+  need python3
+  [ "$#" -ge 1 ] && [ "${1#-}" = "$1" ] \
+    || die "usage: platformctl capacity <instance-type> [--count N] [--hours H] [--ends-within-days D]"
+  local env
+  env="$(resolve_env "")" || die "no active environment: run ./platformctl use <env>"
+  pin_region "$env"
+  [ -n "${AWS_REGION:-}" ] || die "no region for $env (region in its tfvars)"
+  python3 "${LIB_DIR}/capacity.py" "$@" --region "$AWS_REGION" --cluster "$(cluster_of "$env")"
 }
 
 # ---- onboard-team ---------------------------------------------------------- #
 
 # Scaffold an AITeam manifest into workloads/teams/<name>.yaml — the GitOps
-# self-service path for onboarding a team (creates a team-<name> namespace with a
+# path for onboarding a team (creates a team-<name> namespace with a
 # GPU quota, RBAC, namespace isolation, and a scoped LiteLLM key). Mirrors
 # new-model: without --deploy it prints the manifest for review (nothing is
 # written or pushed); with --deploy it writes the file, commits and pushes so ArgoCD applies
@@ -1186,6 +1519,10 @@ EOF
 
   # --deploy: write the file, then commit + push (ArgoCD applies it).
   need git
+  local genv expected_branch=""
+  genv="$(resolve_env "" 2>/dev/null || true)"
+  [ -z "$genv" ] || expected_branch="$(tfvar_gitops_revision "$genv")"
+  check_gitops_push_safe "$expected_branch"
   if [ -e "$out" ] && [ "$force" -eq 0 ]; then
     die "refusing to overwrite existing ${out#"$REPO_ROOT"/} (pass --force to overwrite)."
   fi
@@ -1617,6 +1954,10 @@ cmd_use() {
   cluster="$(cluster_of "$env")"
   mkdir -p "$STATE_DIR"; printf '%s\n' "$env" > "$ACTIVE_ENV_FILE"
   ok "Active env → ${c_bold}${env}${c_rst}  (cluster ${cluster}, region ${region})"
+  if [ -n "${PLATFORM_ENV:-}" ] && [ "$PLATFORM_ENV" != "$env" ]; then
+    warn "PLATFORM_ENV=${PLATFORM_ENV} is set in this shell and wins over the active env: commands without [ENV]
+  still use '${PLATFORM_ENV}'. Drop it with: unset PLATFORM_ENV"
+  fi
   if command -v aws >/dev/null 2>&1; then
     if aws eks update-kubeconfig --name "$cluster" --region "$region" --alias "$env" >/dev/null 2>&1; then
       ok "kubectl context → ${env}"
@@ -1650,11 +1991,11 @@ cmd_list_envs() {
 
   echo
   if [ -n "$active" ]; then
-    local src
-    if [ -n "${PLATFORM_ENV:-}" ]; then src="\$PLATFORM_ENV"
-    elif [ -s "$ACTIVE_ENV_FILE" ]; then src="./platformctl use"
-    else src="the deployed Terraform workspace"; fi
-    echo "${c_dim}Active: '${active}' (from ${src}) — used when [ENV] is omitted. Switch with ./platformctl use <env>.${c_rst}"
+    if [ -n "${PLATFORM_ENV:-}" ]; then
+      echo "${c_dim}Active: '${active}' (from \$PLATFORM_ENV, which wins over ./platformctl use) — used when [ENV] is omitted. Drop it with: unset PLATFORM_ENV${c_rst}"
+    else
+      echo "${c_dim}Active: '${active}' (from $(env_source)) — used when [ENV] is omitted. Switch with ./platformctl use <env>.${c_rst}"
+    fi
   else
     echo "${c_dim}No active env — set one with ./platformctl use <env> (or pass [ENV] / set PLATFORM_ENV).${c_rst}"
   fi
@@ -1682,6 +2023,8 @@ main() {
     allow-ip)  cmd_allow_ip "$@" ;;
     edge)      cmd_edge "$@" ;;
     new-model) cmd_new_model "$@" ;;
+    cache-model) cmd_cache_model "$@" ;;
+    capacity) cmd_capacity "$@" ;;
     onboard-team) cmd_onboard_team "$@" ;;
     upgrade)   cmd_upgrade "$@" ;;
     list-envs|envs) cmd_list_envs "$@" ;;

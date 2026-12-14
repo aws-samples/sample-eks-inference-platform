@@ -2,21 +2,11 @@
 37-character limit, instead of failing after the VPC and cluster exist."""
 
 import os
-import re
 import subprocess
 
+from shell_helpers import functions as _functions
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
-def _functions(*names):
-    with open(os.path.join(ROOT, "platformctl"), encoding="utf-8") as fh:
-        text = fh.read()
-    out = []
-    for name in names:
-        m = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", text, flags=re.S | re.M)
-        assert m, name
-        out.append(m.group(0))
-    return "".join(out)
 
 
 def _check(tmp_path, env, prefix="ai-platform"):
@@ -25,7 +15,7 @@ def _check(tmp_path, env, prefix="ai-platform"):
     (vars_dir / f"{env}.tfvars").write_text(f'shared_config = {{\n  resources_prefix = "{prefix}"\n}}\n')
     with open(os.path.join(ROOT, "platformctl"), encoding="utf-8") as fh:
         text = fh.read()
-    helpers = "\n".join(l for l in text.splitlines() if l.startswith(("tfvar_prefix()", "cluster_of()")))
+    helpers = "\n".join(line for line in text.splitlines() if line.startswith(("tfvar_prefix()", "cluster_of()")))
     script = (f'set -euo pipefail\nTF_DIR="{tmp_path}"\ndie(){{ echo "DIE $*"; exit 1; }}\n{helpers}\n'
               + _functions("check_env_name_length") + f'check_env_name_length "{env}"\necho ok\n')
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)

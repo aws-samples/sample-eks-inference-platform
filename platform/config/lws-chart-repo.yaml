@@ -1,0 +1,15 @@
+# Registers the LeaderWorkerSet chart's OCI repository with Argo CD, so the
+# `lws` platform app (argocd/bootstrap/templates/platform.yaml) can use it as a
+# Helm source (enableOCI). A public registry: no credentials.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: lws-charts
+  namespace: argocd
+  labels:
+    argocd.argoproj.io/secret-type: repository
+stringData:
+  name: lws-charts
+  url: registry.k8s.io/lws/charts
+  type: helm
+  enableOCI: "true"

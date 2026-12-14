@@ -85,6 +85,51 @@ def test_no_call_site_uses_the_non_idempotent_delete(sync):
     assert '_litellm_request("POST", "/model/delete"' not in src
 
 
+class TestHealth:
+    """The probe is green only while the controller can list every kind it
+    reconciles: before, a denied kind left it green with no watch running."""
+
+    class Api:
+        def __init__(self, items=None, fail=()):
+            self.fail = set(fail)
+
+        def list_cluster_custom_object(self, plural, **_kwargs):
+            if plural in self.fail:
+                raise RuntimeError("forbidden")
+            return {"items": []}
+
+    def _use(self, sync, monkeypatch, fail=(), now=1000.0):
+        api = self.Api(fail=fail)
+        monkeypatch.setattr(sync.client, "CustomObjectsApi", lambda: api, raising=False)
+        monkeypatch.setattr(sync, "_now", lambda: now)
+        return api
+
+    def test_not_healthy_before_the_first_complete_list(self, sync, monkeypatch):
+        self._use(sync, monkeypatch)
+        monkeypatch.setattr(sync, "_all_listed_at", None)
+        assert sync._health_status()[0] == 503
+
+    def test_a_kind_that_cannot_be_listed_keeps_startup_unhealthy(self, sync, monkeypatch):
+        api = self._use(sync, monkeypatch, fail={"bedrockmodels"})
+        monkeypatch.setattr(sync, "_all_listed_at", None)
+        _, complete = sync._refresh_claims(api)
+        assert complete is False and sync._health_status()[0] == 503
+
+    def test_healthy_once_every_kind_listed(self, sync, monkeypatch):
+        api = self._use(sync, monkeypatch)
+        monkeypatch.setattr(sync, "_all_listed_at", None)
+        _, complete = sync._refresh_claims(api)
+        assert complete is True and sync._health_status() == (200, "ok")
+
+    def test_one_failed_pass_is_tolerated_two_are_not(self, sync, monkeypatch):
+        self._use(sync, monkeypatch, now=1000.0)
+        monkeypatch.setattr(sync, "_all_listed_at", 1000.0)
+        monkeypatch.setattr(sync, "_now", lambda: 1000.0 + sync.RECONCILE_INTERVAL_SEC + 60)
+        assert sync._health_status()[0] == 200, "one missed pass: still healthy"
+        monkeypatch.setattr(sync, "_now", lambda: 1000.0 + sync.LIST_MAX_AGE_SEC + 1)
+        assert sync._health_status()[0] == 503, "two missed passes: not healthy"
+
+
 class TestRestartAfterLastModel:
     """LiteLLM replicas skip evictions when the DB holds no models, so removing
     the LAST DB model must be followed by a LiteLLM rolling restart."""

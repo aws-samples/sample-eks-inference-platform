@@ -5,6 +5,7 @@ import pytest
 
 from dashboard import config, dcgm, models, prom
 from dashboard.k8s import project_argo
+from pha.loading import epoch
 
 
 def test_parse_text_handles_labels_comments_and_filters():
@@ -28,7 +29,24 @@ def test_dcgm_aggregate_orders_gpus_and_computes_memory_percent():
                s("DCGM_FI_DEV_GPU_UTIL", {"Hostname": "n1", "gpu": "0"}, 90),
                s("DCGM_FI_DEV_FB_USED", {"Hostname": "n1", "gpu": "0"}, 3),
                s("DCGM_FI_DEV_FB_FREE", {"Hostname": "n1", "gpu": "0"}, 1)]
-    assert dcgm.aggregate(samples) == {"n1": {"util": [90, 10], "mem": [75, None]}}
+    assert dcgm.aggregate(samples) == {"n1": {"util": [90, 10], "mem": [75, None], "gpus": [
+        {"idx": 0, "util": 90, "memUsedMi": 3, "memTotalMi": 4},
+        {"idx": 1, "util": 10, "memUsedMi": None, "memTotalMi": None}]}}
+
+
+def test_dcgm_reads_the_lowercase_hostname_of_newer_exporters():
+    """dcgm-exporter 4.x labels `hostname` (the node's full name). Read as
+    `Hostname` only, every GPU showed 0% while serving (2026-12-05)."""
+    s = prom.Sample
+    node = "ip-10-10-11-198.eu-north-1.compute.internal"
+    samples = [s("DCGM_FI_DEV_GPU_UTIL", {"hostname": node, "gpu": "0"}, 100),
+               s("DCGM_FI_DEV_FB_USED", {"hostname": node, "gpu": "0"}, 129577),
+               s("DCGM_FI_DEV_FB_FREE", {"hostname": node, "gpu": "0"}, 13000)]
+    util = dcgm.aggregate(samples)
+    assert util == {node: {"util": [100], "mem": [91],
+                          "gpus": [{"idx": 0, "util": 100, "memUsedMi": 129577, "memTotalMi": 142577}]}}
+    nodes = [{"name": node, "gpu": 1, "instance": "p5e.48xlarge"}]
+    assert models.gpu_records(nodes, [], [], util)[0]["util"] == [100]
 
 
 def test_dcgm_scrape_reports_failing_exporters_and_falls_back():
@@ -37,7 +55,7 @@ def test_dcgm_scrape_reports_failing_exporters_and_falls_back():
             raise OSError("refused")
         return 'DCGM_FI_DEV_GPU_UTIL{Hostname="n",gpu="0"} 4'
     util, errors = dcgm.scrape(["bad"], "svc", fetch=fetch)
-    assert util == {"n": {"util": [4], "mem": [None]}}
+    assert util == {"n": {"util": [4], "mem": [None], "gpus": [{"idx": 0, "util": 4, "memUsedMi": None, "memTotalMi": None}]}}
     assert errors == ["bad: refused"]
 
 
@@ -361,10 +379,16 @@ def test_compute_publishes_node_pools_and_claims_and_copes_without_karpenter():
 ])
 def test_argocd_app_without_status_shows_a_question_mark(app):
     """Never None: the UI prints the values as they are ("null · null")."""
-    assert models.argocd_records([project_argo(app)]) == [{"name": "new-app", "sync": "?", "health": "?"}]
-    assert models.argocd_records([app]) == [{"name": "new-app", "sync": "?", "health": "?"}]
+    unreported = {"name": "new-app", "sync": "?", "health": "?", "healthSince": None, "opPhase": None,
+                  "opStartedAt": None, "opMessage": None}
+    assert models.argocd_records([project_argo(app)]) == [unreported]
+    assert models.argocd_records([app]) == [unreported]
 
 
 def test_argocd_records_keep_reported_status():
-    app = {"metadata": {"name": "litellm"}, "status": {"sync": {"status": "OutOfSync"}, "health": {"status": "Degraded"}}}
-    assert models.argocd_records([project_argo(app)]) == [{"name": "litellm", "sync": "OutOfSync", "health": "Degraded"}]
+    app = {"metadata": {"name": "litellm"}, "status": {
+        "sync": {"status": "OutOfSync"}, "health": {"status": "Degraded", "lastTransitionTime": "2026-12-07T06:42:32Z"},
+        "operationState": {"phase": "Failed", "startedAt": "2026-12-07T06:33:12Z", "message": "one  failed"}}}
+    assert models.argocd_records([project_argo(app)]) == [{
+        "name": "litellm", "sync": "OutOfSync", "health": "Degraded", "healthSince": epoch("2026-12-07T06:42:32Z"),
+        "opPhase": "Failed", "opStartedAt": epoch("2026-12-07T06:33:12Z"), "opMessage": "one failed"}]

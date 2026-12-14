@@ -1,0 +1,32 @@
+{
+  "active_experts": 8,
+  "active_params": 3000000000,
+  "architecture": "Qwen4MoeForConditionalGeneration",
+  "attn": {
+    "elems_per_layer": 1024,
+    "full_layers": 10,
+    "latent": false,
+    "window": 0,
+    "window_layers": 0
+  },
+  "checkpoint_bytes": 0,
+  "checkpoint_quant": "",
+  "checkpoint_quant_method": "",
+  "expert_params": 32212254720,
+  "has_remote_code": false,
+  "head_dim": 256,
+  "hidden_size": 2048,
+  "is_moe": true,
+  "max_position": 1048576,
+  "model_id": "Qwen/Qwen4-35B-A3B",
+  "num_experts": 256,
+  "num_heads": 16,
+  "num_kv_heads": 2,
+  "num_layers": 40,
+  "params": 56823261843,
+  "rope_scaled": false,
+  "vocab_size": 248320,
+  "warnings": [
+    "multi-modal model; using text_config for sizing"
+  ]
+}

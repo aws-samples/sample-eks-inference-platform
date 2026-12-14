@@ -193,6 +193,33 @@ def test_body_cut_short_closes_the_connection(server):
         assert sock.recv(4096) == b"", "no response to a request that never completed"
 
 
+def test_connection_limits_and_timeout_are_bounded():
+    assert api.MAX_CONNECTIONS > 0
+    handler = api.make_handler(fixture_app(), "/tmp")
+    assert handler.timeout == api.IDLE_TIMEOUT_S > 90, "bounded, and above oauth2-proxy's 90 s idle close"
+    srv = api.Server(("127.0.0.1", 0), handler)
+    assert srv._slots._value == api.MAX_CONNECTIONS
+    srv.server_close()
+
+
+def test_slow_body_is_dropped_at_the_socket_timeout(tmp_path):
+    import socket
+    (tmp_path / "cluster-topology.html").write_text("<html>dashboard</html>")
+    handler = api.make_handler(fixture_app(), str(tmp_path))
+    handler.timeout = 0.2
+    srv = api.Server(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+    try:
+        with socket.create_connection(("127.0.0.1", srv.server_address[1]), timeout=2) as sock:
+            sock.settimeout(2)
+            sock.sendall(b"POST /api/v1/investigations/x/approve HTTP/1.1\r\nHost: x\r\n"
+                         b"Content-Length: 50\r\n\r\nshort")
+            assert sock.recv(4096) == b"", "the stalled request must be closed, not held"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 def test_body_length_rules():
     from email.message import Message
 

@@ -1,7 +1,7 @@
 """Demo: llm-d prefix-cache routing vs round robin (ops/demos/).
 
-Offline checks of what the demo creates in the cluster and of the reports it
-hands Prism. The live run is documented in docs/demos/prefix-cache-routing.md.
+Offline checks of what the demo creates in the cluster, of the reports it
+writes and of the comparison it shows. The live run is documented in docs/demos/prefix-cache-routing.md.
 """
 
 import importlib
@@ -53,20 +53,19 @@ class TestWorkload:
 
 
 class TestExposure:
-    def test_prism_is_private(self):
-        deploy, svc, netpol = bench.prism_objects()
-        assert svc["spec"]["type"] == "ClusterIP"
-        assert netpol["spec"] == {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "prism"}},
-                                  "policyTypes": ["Ingress"], "ingress": []}
-        pod = deploy["spec"]["template"]["spec"]
-        assert pod["automountServiceAccountToken"] is False and pod["securityContext"]["runAsNonRoot"] is True
-        assert pod["containers"][0]["volumeMounts"][0]["readOnly"] is True
-
     def test_nothing_is_exposed_outside_the_cluster(self):
-        objs = [*bench.base_objects(), *bench.prism_objects(), bench.direct_service("m"),
+        objs = [*bench.base_objects(), bench.direct_service("m"),
                 bench.bench_job(name="j", config_map="j", env={"A": 1})]
         assert not [o for o in objs if o["kind"] in ("Ingress", "Gateway", "HTTPRoute")]
         assert not [o for o in objs if o["kind"] == "Service" and o["spec"].get("type", "ClusterIP") != "ClusterIP"]
+
+    def test_runs_no_long_lived_pod_only_the_benchmark_jobs(self):
+        objs = [*bench.base_objects(), bench.direct_service("m"),
+                bench.bench_job(name="j", config_map="j", env={"A": 1})]
+        assert sorted(o["kind"] for o in objs) == ["Job", "Namespace", "PersistentVolumeClaim", "Service"]
+        images = {c["image"] for o in objs if o["kind"] == "Job"
+                  for c in o["spec"]["template"]["spec"]["containers"]}
+        assert images == {bench.INFERENCE_PERF_IMAGE}
 
     def test_job_runs_once_and_reports(self):
         job = bench.bench_job(name="j", config_map="j", env={"TARGET": "router"})
@@ -99,7 +98,7 @@ class TestReport:
                               replicas=4, accelerator="L4", vllm_version="v0.33.0", router_version="v1.0.0",
                               rate_qps=2.0, input_len=6150, output_len=150, hit_rate=hit)
 
-    def test_names_the_run_for_the_chart(self):
+    def test_names_the_run_for_the_comparison(self):
         d = self._overlay("router")
         assert d["run"]["eid"] == "r1-router" and d["run"]["description"] == "llm-d router (prefix-cache aware)"
         assert self._overlay("direct")["run"]["description"] == "Kubernetes Service (round robin)"
@@ -143,6 +142,70 @@ def test_table_puts_the_two_runs_side_by_side():
     slow = {**row, "ttft_p50": 3.1, "hit": 0.2}
     out = bench.table({"direct": [slow], "router": [row]})
     assert "3.10s" in out and "0.25s" in out and "20%" in out and "88%" in out
+
+
+_FACTS = {"served_model": "Qwen/Qwen3-8B", "replicas": 4, "router_version": "v1.0.0", "vllm_version": "v0.33.0",
+          "accelerator": "L4", "instance_type": "g6.2xlarge"}
+
+
+class TestMarkdownReport:
+    def _rows(self):
+        row = {"rate": 2.0, "ttft_p50": 0.25, "ttft_p99": 1.5, "out_tok_s": 900.0, "hit": 0.88}
+        return {"direct": [{**row, "ttft_p50": 3.1, "hit": 0.2}], "router": [row]}
+
+    def test_is_a_markdown_table_with_both_runs_per_rate(self):
+        md = bench.markdown_report(self._rows(), model="support-assistant", facts=_FACTS, run_id="r1")
+        lines = md.splitlines()
+        assert lines[0] == "# Prefix-cache routing: support-assistant, run r1"
+        header = next(i for i, line in enumerate(lines) if line.startswith("| QPS"))
+        assert set(lines[header + 1].replace("|", "").replace(":", "")) == {"-"}
+        assert lines[header + 2] == "| 2 | 3.10 s | 0.25 s | 1.50 s | 1.50 s | 900 | 900 | 20% | 88% |"
+        assert "4 replicas of Qwen/Qwen3-8B on L4 (g6.2xlarge), vLLM v0.33.0" in md
+        assert "round robin" in md and "prefix-cache aware" in md
+
+    def test_unknown_values_are_a_dash_not_zero(self):
+        rows = {"direct": [{"rate": 1.0, "ttft_p50": None, "ttft_p99": None, "out_tok_s": None, "hit": None}],
+                "router": [{"rate": 1.0, "ttft_p50": 0.3, "ttft_p99": 0.9, "out_tok_s": 500.0, "hit": None}]}
+        md = bench.markdown_report(rows, model="m", facts={}, run_id="r")
+        assert "| 1 | — | 0.30 s | — | 0.90 s | — | 500 | — | — |" in md
+
+    def test_is_written_to_a_file_named_for_the_run(self, tmp_path):
+        path = bench.write_report("# x\n", "20261125-143000", str(tmp_path))
+        assert path == str(tmp_path / "prefix-cache-results-20261125-143000.md")
+        assert open(path, encoding="utf-8").read() == "# x\n"
+
+
+class TestRunEndToEnd:
+    """run() against a fake kubectl: both benchmarks, then the table and the file."""
+
+    def test_benchmarks_both_targets_and_writes_the_comparison(self, monkeypatch, tmp_path, capsys):
+        summary = '{"rate": 1.0, "ttft_p50": 0.5, "ttft_p99": 1.0, "out_tok_s": 800.0, "hit": 0.5}'
+        applied, calls = [], []
+
+        def fake_kubectl(*args, **kw):
+            calls.append(args)
+            if args[0] == "logs":
+                return "stage 0: /results/x\nRESULT " + summary + "\n"
+            return ""
+
+        monkeypatch.setattr(bench, "kubectl", fake_kubectl)
+        monkeypatch.setattr(bench, "apply", lambda *objs: applied.extend(objs))
+        monkeypatch.setattr(bench, "endpoint_facts", lambda model: dict(_FACTS))
+        monkeypatch.setattr(bench, "wait_job", lambda name, timeout: True)
+        monkeypatch.setattr(bench, "log", lambda *args, **kw: None)
+        monkeypatch.chdir(tmp_path)
+        assert bench.main(["run", "--model", "support-assistant", "--rates", "1"]) == 0
+        jobs = [o for o in applied if o["kind"] == "Job"]
+        assert [j["metadata"]["name"].split("-")[1] for j in jobs] == ["direct", "router"]
+        assert not [o for o in applied if o["kind"] in ("Deployment", "StatefulSet", "Pod")]
+        assert not [c for c in calls if c[0] in ("scale", "rollout", "port-forward")]
+        assert "0.50s" in capsys.readouterr().out
+        [written] = list(tmp_path.glob("prefix-cache-results-*.md"))
+        assert "| 1 | 0.50 s | 0.50 s |" in written.read_text(encoding="utf-8")
+
+    def test_only_run_and_cleanup_are_commands(self):
+        with pytest.raises(SystemExit):
+            bench.main(["report"])
 
 
 class TestRunsOnTheDocumentedPrerequisites:

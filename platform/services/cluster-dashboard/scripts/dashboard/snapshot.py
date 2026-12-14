@@ -11,6 +11,11 @@ import time
 
 # Sections whose change time is `/data.json` "ts"; the others count for "mts".
 K8S_SECTIONS = frozenset({"nodes", "pods", "endpoints", "nodeAlerts", "cost", "approvals", "meta"})
+# Sections of the pre-rebuild document and their value while not computed yet.
+LEGACY_DEFAULTS = (("nodes", []), ("pods", []), ("endpoints", []), ("nodeAlerts", []), ("cost", {}),
+                   ("models", []), ("teams", []), ("gpu", []), ("argocd", []), ("autoscaling", []),
+                   ("costExt", {}), ("provisioning", []))
+FLATTENED = frozenset({"approvals", "meta", "status"})
 
 
 class Store:
@@ -57,7 +62,8 @@ class Store:
             return v[2] if v else default
 
     def data_json(self) -> dict:
-        """The `/data.json` document: today's fields plus `sourceStatus` and `degraded`."""
+        """The `/data.json` document: the pre-rebuild fields, every section
+        added since (states, attention, ...), `sourceStatus` and `degraded`."""
         with self._cond:
             sec = {n: v[2] for n, v in self._sections.items()}
             ts = max((v[1] for n, v in self._sections.items() if n in K8S_SECTIONS), default=0)
@@ -65,10 +71,10 @@ class Store:
         approvals = sec.get("approvals") or {}
         meta = sec.get("meta") or {}
         status = sec.get("status") or {}
-        doc = {name: sec.get(name, default) for name, default in (
-            ("nodes", []), ("pods", []), ("endpoints", []), ("nodeAlerts", []), ("cost", {}),
-            ("models", []), ("teams", []), ("gpu", []), ("argocd", []), ("autoscaling", []),
-            ("costExt", {}), ("provisioning", []))}
+        # Every section the snapshot carries, the pre-rebuild ones with their
+        # old defaults; approvals, meta and status are flattened below.
+        doc = {name: data for name, data in sec.items() if name not in FLATTENED}
+        doc.update({name: sec.get(name, default) for name, default in LEGACY_DEFAULTS})
         doc.update({
             "approvals_available": approvals.get("available", False),
             "approvals_pending": approvals.get("pending", 0),

@@ -1,4 +1,4 @@
-# BedrockModel — self-service enrollment of an Amazon Bedrock model.
+# BedrockModel — enrollment of an Amazon Bedrock model.
 #
 # A Bedrock model has nothing to deploy or scale (no GPU, no pod, no serving
 # Deployment), so — unlike the vLLM/llm-d serving tiers — this is NOT a KRO

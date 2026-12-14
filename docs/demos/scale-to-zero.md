@@ -1,4 +1,4 @@
-# Demo: a model that costs nothing while nobody uses it
+# Demo: a model that costs no GPU while nobody uses it
 
 **The story.** A team has a model that is busy during the day and idle at
 night or between projects. A GPU running idle still costs its full hourly
@@ -30,11 +30,14 @@ The model is an `LLMDEndpoint` with `minReplicas: 0`.
 1. Deploy a small model with scale to zero:
 
    ```bash
-   ./platformctl new-model Qwen/Qwen2.5-3B-Instruct --tier llm-d --min-replicas 0 --deploy
+   ./platformctl new-model Qwen/Qwen2.5-1.5B-Instruct --tier llm-d --min-replicas 0 --deploy
    ```
 
+   The example model is Apache-2.0. Check the model card and license of any
+   other model you deploy; the platform's MIT-0 license does not cover weights.
+
 2. For a demo, shorten the idle time. In
-   `workloads/scale-models/qwen2-5-3b-instruct.yaml`, set
+   `workloads/scale-models/qwen2-5-1-5b-instruct.yaml`, set
    `scaleToZeroAfterSeconds: 120`, then commit and push. The default is 600
    (10 minutes).
 
@@ -44,9 +47,10 @@ The model is an `LLMDEndpoint` with `minReplicas: 0`.
    (step 4). Check:
 
    ```bash
-   kubectl get llmdendpoint qwen2-5-3b-instruct -n inference   # READY True
-   kubectl get deploy qwen2-5-3b-instruct-llmd -n inference    # 0/0 once idle
-   kubectl get nodes -l workload-type=gpu-inference            # gone ~5 min later
+   kubectl get llmdendpoint qwen2-5-1-5b-instruct -n inference \
+     -o jsonpath='{.status.ready}{" ready, scaledToZero="}{.status.scaledToZero}{"\n"}'
+   kubectl get deploy qwen2-5-1-5b-instruct-llmd -n inference    # 0/0 once idle
+   kubectl get nodes -l workload-type=gpu-inference              # gone ~5 min later
    ```
 
    The cluster dashboard shows the model with `⇅ 0/N` replicas.
@@ -62,7 +66,7 @@ The model is an `LLMDEndpoint` with `minReplicas: 0`.
 
    ```bash
    kubectl get nodeclaims -w                      # Karpenter launches a GPU node
-   kubectl get pods -n inference -l llm-d.ai/pool=qwen2-5-3b-instruct -w
+   kubectl get pods -n inference -l llm-d.ai/pool=qwen2-5-1-5b-instruct -w
    ```
 
    The answer arrives once the model is ready. Ask again: this answer is
@@ -70,7 +74,7 @@ The model is an `LLMDEndpoint` with `minReplicas: 0`.
 
 3. **Let it go back to zero.** Stop sending requests. After the idle time,
    the replica stops (`kubectl get deploy` shows 0/0). About five minutes
-   later Karpenter removes the GPU node, and the dashboard's cost for the
+   later Karpenter removes the GPU node, and the dashboard's GPU cost for the
    model drops to zero.
 
 4. **Optional: under load it scales out.** Lower `targetInflight` to 2 for

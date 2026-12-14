@@ -42,7 +42,7 @@ rules:
     resources: ["pods/log"]
     verbs: ["get"]
   - apiGroups: ["kro.run"]
-    resources: ["vllmendpoints", "llmdendpoints", "llmddisaggendpoints"]
+    resources: ["vllmendpoints", "llmdendpoints", "llmddisaggendpoints", "multinodeendpoints"]
     verbs: ["list", "watch"]
   # Bedrock models enrolled via `platformctl new-model --source bedrock` are
   # BedrockModel CRs (not litellm-config entries) — list them for the model views.
@@ -160,7 +160,7 @@ spec:
               # it succeeds, and during a rollout the previous pod keeps
               # serving. pip's error is in this container's log. Exact pins
               # only, kept on this line for automated dependency updates.
-              pip install --no-cache-dir --target=/pydeps kubernetes==37.0.3 psycopg[binary]==3.3.9 pyyaml==6.0.3 boto3==1.44.10 'pyjwt[crypto]==2.15.1'
+              pip install --no-cache-dir --target=/pydeps kubernetes==37.0.3 psycopg[binary]==3.3.10 pyyaml==6.0.4 boto3==1.44.23 'pyjwt[crypto]==2.15.1'
           volumeMounts:
             - name: pydeps
               mountPath: /pydeps
@@ -240,6 +240,8 @@ spec:
               valueFrom: { configMapKeyRef: { name: platform-health-agent-config, key: PYTHON_IMAGE } }
             - name: KUBECTL_VERSION
               valueFrom: { configMapKeyRef: { name: platform-health-agent-config, key: KUBECTL_VERSION } }
+            - name: KIRO_CLI_VERSION
+              valueFrom: { configMapKeyRef: { name: platform-health-agent-config, key: KIRO_CLI_VERSION } }
             # Quick Links panel. The ALB-fronted UIs (Open WebUI / LiteLLM /
             # Langfuse) are discovered at runtime from the ingress hostname; only
             # ArgoCD's URL must be injected, from the Terraform-managed
@@ -353,6 +355,22 @@ spec:
               - { key: dashboard__prom.py, path: dashboard/prom.py }
               - { key: dashboard__snapshot.py, path: dashboard/snapshot.py }
               - { key: dashboard__sources.py, path: dashboard/sources.py }
+              - { key: dashboard__log_tails.py, path: dashboard/log_tails.py }
+              - { key: dashboard__activity.py, path: dashboard/activity.py }
+              - { key: dashboard__vllm.py, path: dashboard/vllm.py }
+              - { key: dashboard__model_fields.py, path: dashboard/model_fields.py }
+              - { key: dashboard__states_infra.py, path: dashboard/states_infra.py }
+              - { key: dashboard__states.py, path: dashboard/states.py }
+              - { key: dashboard__memory.py, path: dashboard/memory.py }
+              - { key: dashboard__classify_common.py, path: dashboard/classify_common.py }
+              - { key: dashboard__logs.py, path: dashboard/logs.py }
+              - { key: dashboard__quantities.py, path: dashboard/quantities.py }
+              - { key: dashboard__pods.py, path: dashboard/pods.py }
+              - { key: dashboard__nodes.py, path: dashboard/nodes.py }
+              - { key: dashboard__endpoints.py, path: dashboard/endpoints.py }
+              - { key: dashboard__diagnostics.py, path: dashboard/diagnostics.py }
+              - { key: dashboard__autoscaling.py, path: dashboard/autoscaling.py }
+              - { key: dashboard__samples.py, path: dashboard/samples.py }
         - name: html
           configMap:
             name: cluster-dashboard-html
@@ -371,6 +389,7 @@ spec:
               - { key: pha____init__.py, path: pha/__init__.py }
               - { key: pha__db.py, path: pha/db.py }
               - { key: pha__jobs.py, path: pha/jobs.py }
+              - { key: pha__loading.py, path: pha/loading.py }
               - { key: pha__log.py, path: pha/log.py }
         - name: tmp
           emptyDir: {}
@@ -386,6 +405,30 @@ spec:
   ports:
     - port: 9090
       targetPort: 8080
+---
+# The backend has no native authentication on its read APIs. The ingress and
+# ./platformctl tunnel reach it through oauth2-proxy, so only that proxy may
+# connect to the backend's port; any other pod (a team's included) is denied.
+# Kubelet probes and `kubectl port-forward` reach the pod through its node and
+# are not subject to NetworkPolicy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cluster-dashboard-from-proxy
+  namespace: ai-platform
+spec:
+  podSelector:
+    matchLabels:
+      app: cluster-dashboard
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: oauth2-proxy
+      ports:
+        - protocol: TCP
+          port: 8080
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress

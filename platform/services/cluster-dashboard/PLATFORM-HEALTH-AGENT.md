@@ -43,7 +43,8 @@ cluster-dashboard app). What gates it is a single Secret holding your Kiro API
 key — exactly like the `hf-token` Secret for gated HuggingFace models, it's an
 external credential you create with `kubectl`, not Terraform.
 
-**Enable** — create the Secret + restart the watcher to pick it up:
+**Enable** — first set `CLUSTER_NAME` and `AWS_REGION` in `pha-config.yaml`
+(step 2 below), then create the Secret and restart the watcher to pick it up:
 
 ```bash
 kubectl create secret generic platform-health-agent-secrets \
@@ -65,8 +66,8 @@ kubectl rollout restart deployment event-watcher -n ai-platform
 ```
 
 It returns to idle. The `platform_health_agent` postgres database persists
-(intentional — re-enabling resumes from the same state), and the dashboard's
-approvals UI hides the badge once no investigations are pending.
+(intentional — re-enabling resumes from the same state). The dashboard's top
+bar then reads **Health Agent: off**, with the reason in its tooltip.
 
 ---
 
@@ -174,10 +175,11 @@ logic lives in the shared `pha` package (ConfigMap
 | Module | Content |
 |---|---|
 | `pha/triggers.py` | Trigger rules as pure functions on Kubernetes objects in their JSON shape: pods, Warning events, nodes, stuck kro resources; owner key for debounce; own workloads and namespace filters |
+| `pha/loading.py` | Whether a model pod is still loading (container started, no restart, within its engine timeout, `VLLM_ENGINE_READY_TIMEOUT_S`, default 600 s, + 120 s). The agent investigates no loading pod; the dashboard shows it as a state, not an alert (shared with the dashboard backend) |
 | `pha/watch.py` | Watch loops for pods, events and nodes, the stuck-resource scan, and spawning an investigation (throttle, row, Job, debounce) |
 | `pha/rbac.py` | Writer RoleBindings in `inference` and `team-*` (every 5 minutes) |
 | `pha/health.py` | Health endpoint on port 8080 for the probes (Kubernetes API and database reachable) |
-| `pha/db.py` | Agent database: throttle, counters, investigation rows, approvals |
+| `pha/db.py` | Agent database: throttle, counters, investigation rows, approvals, and the `agent_status` heartbeat (on / off and why, written every minute, also while idle) |
 | `pha/jobs.py` | Investigator and Remediator Job specs (shared with the dashboard backend) |
 | `pha/log.py` | JSON logs |
 
@@ -197,22 +199,57 @@ on `PYTHONPATH` they also run through the real client models.
 
 ## Configuration
 
-All knobs are in [`pha-config.yaml`](./pha-config.yaml). Most useful:
+Most useful settings of [`pha-config.yaml`](./pha-config.yaml):
 
 | Key | Effect |
 |-----|--------|
+| `CLUSTER_NAME`, `AWS_REGION` | The cluster the agent runs on (set these first) |
 | `WATCH_NAMESPACES` | `*` = all (minus excludes), or comma list |
 | `EXCLUDE_NAMESPACES` | Never investigate events in these namespaces |
 | `TRIGGER_*` | Toggle each trigger type (`true`/`false`) |
 | `MAX_CONCURRENT_INVESTIGATIONS` | Cluster-wide cap (default 3) |
 | `MAX_INVESTIGATIONS_PER_DAY` | Daily budget (default 50) |
-| `MAX_REMEDIATIONS_PER_DAY` | Daily budget (default 20) |
 | `KIRO_MODEL_INVESTIGATE` | Model used for investigation prompts |
-| `KIRO_MODEL_REMEDIATE` | Model used for remediation prompts |
-| `APPROVAL_EXPIRY_HOURS` | Approve buttons disabled after this |
+| `KIRO_CLI_VERSION` | Kiro CLI release the Jobs install (`latest` = the newest) |
 | `DEBOUNCE_WINDOW_SEC` | Suppress repeat investigations for the same resource |
 
+The approval settings (`APPROVAL_EXPIRY_HOURS`, `MAX_REMEDIATIONS_PER_DAY`) and the
+remediation model (`KIRO_MODEL_REMEDIATE`) are environment values of the dashboard, in
+[`manifests.yaml`](./manifests.yaml).
+
 The ConfigMap keeps its name (kustomize adds no hash suffix to it), so editing it and pushing restarts nothing: the event watcher and the dashboard read it when they start. Apply a change with `kubectl rollout restart deployment event-watcher cluster-dashboard -n ai-platform`. In-flight Jobs keep their original env.
+
+## Where your data goes
+
+The agent is off until you create its API-key Secret. Once it is on:
+
+- **What an investigation reads.** The event that triggered it, and through the
+  Kubernetes API (read-only, cluster-wide): pods and their logs, events, nodes,
+  services, deployments and other workload objects, jobs, autoscalers, the
+  platform's model and team resources. It cannot read Secrets or ConfigMaps.
+  If its pod has AWS credentials, the EKS tools can also read EKS and
+  CloudWatch data of the cluster; the platform grants it none.
+- **What leaves your AWS account.** `kiro-cli` sends the prompt and what the
+  tools returned (the items above, including log lines your workloads wrote) to
+  the Kiro service, which runs the models. That service is outside your account
+  and your cluster's region; how it stores and uses the data is set by Kiro's
+  terms: <https://kiro.dev/docs/privacy-and-security/data-protection/>. Limit
+  what can be sent with `WATCH_NAMESPACES` and `EXCLUDE_NAMESPACES`.
+- **What stays in the cluster.** Each finding (summary, severity, proposed
+  commands, who approved it) is stored in the platform's Postgres, database
+  `platform_health_agent`, and shown in the dashboard to signed-in admins and
+  developers. A Job's pod and its log are deleted an hour after it ends. The
+  Kiro API key stays in the Secret `platform-health-agent-secrets`.
+- **What the Jobs download.** Every Job fetches kubectl from `dl.k8s.io`, its
+  Python packages from PyPI, and the Kiro CLI installer and release from
+  `cli.kiro.dev` (and its download host). The versions are pinned
+  (`KUBECTL_VERSION`, the package pins, `KIRO_CLI_VERSION`); the installer
+  script itself is not checked against a checksum. A cluster without internet
+  egress to these hosts and to the Kiro service cannot run the agent.
+- **What a remediation can change.** Proposed commands are checked against a
+  fixed allowlist before anyone sees them, nothing runs without an admin's
+  approval, and the Job that applies a fix can write only to the `inference`
+  and `team-*` namespaces.
 
 ---
 
@@ -257,7 +294,13 @@ kubectl logs -n ai-platform job/investigator-<8-char-hex>
 
 ## Troubleshooting
 
-### "Dashboard topbar doesn't show the approvals badge"
+### "The top bar says Health Agent: off, stale or unknown"
+
+The chip reads the watcher's `agent_status` heartbeat: **off** (the watcher
+runs but has no Kiro key; the tooltip says why), **stale** (no heartbeat for
+5 minutes: the watcher is down or cannot reach the database), **unknown** (the
+dashboard cannot reach the agent database, or the watcher has not written its
+first heartbeat yet), **on**, or **N fixes to approve**.
 
 1. `kubectl logs -n ai-platform deploy/cluster-dashboard --tail=50` — should show successful `db_health` polls. If `connection refused` or `database does not exist`, the watcher's `db-init` initContainer didn't run.
 2. `kubectl logs -n ai-platform deploy/event-watcher -c db-init` — the DB-provisioning initContainer; check it completed without error.

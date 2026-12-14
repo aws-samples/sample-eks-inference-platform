@@ -78,7 +78,7 @@ body{font-family:var(--font);background:var(--bg);color:var(--text);height:100vh
 .sec-title{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:var(--text-muted);margin:24px 0 12px}
 .sec-title:first-child{margin-top:0}
 /* KPI cards */
-.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:12px}
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
 .kpi{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:14px 15px;position:relative;overflow:hidden}
 .kpi-label{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;color:var(--text-muted)}
 .kpi-val{font-size:26px;font-weight:800;margin-top:6px;font-family:var(--mono);line-height:1}
@@ -115,6 +115,8 @@ tbody tr:hover{background:var(--surface-2)}
 .b-vllm{background:var(--green-soft);color:var(--green)}
 .b-llmd{background:var(--purple-soft);color:var(--purple)}
 .b-disagg{background:var(--purple-soft);color:var(--purple);box-shadow:inset 0 0 0 1px var(--purple)}
+/* A multi-node model is vLLM on a group of nodes: vLLM's colour, outlined as P/D is for llm-d. */
+.b-mn{background:var(--green-soft);color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
 .dep-warn{margin:8px 0;padding:10px 12px;border-radius:8px;background:var(--orange-soft);color:var(--orange);font-size:13px}
 .dep-warn ul{margin:6px 0 0;padding-left:18px}
 .dep-warn li{margin:2px 0}
@@ -137,9 +139,8 @@ tbody tr:hover{background:var(--surface-2)}
 .ev.warn{background:var(--orange-soft)}
 .ev-r{font-weight:700;color:var(--text)}
 .ev-m{color:var(--text-muted)}
-.logtail{max-height:180px;overflow:auto;white-space:pre-wrap;font-size:12px;line-height:1.45}
-.b-ft{background:var(--cyan-soft);color:var(--cyan)}
-.b-ray{background:rgba(255,255,255,.06);color:var(--text-muted)}
+.b-none{background:rgba(255,255,255,.06);color:var(--text-muted)}
+.b-cap{background:var(--accent-soft);color:var(--accent)}
 .st{font-size:10px;font-weight:700;padding:3px 8px;border-radius:5px}
 .st.ok{background:var(--green-soft);color:var(--green)}
 .st.warn{background:var(--amber-soft);color:var(--amber)}
@@ -159,6 +160,7 @@ tbody tr:hover{background:var(--surface-2)}
 .tab{padding:6px 13px;border:1px solid var(--border);border-radius:20px;font-size:12px;font-weight:600;color:var(--text-2);cursor:pointer;background:var(--surface)}
 .tab.active{background:var(--accent-soft);border-color:var(--accent);color:#c7d2fe}
 .tab .cnt{color:var(--text-muted);margin-left:5px}
+.tab.empty{opacity:.5}
 /* cost split */
 .stack{display:flex;height:12px;border-radius:6px;overflow:hidden;margin:8px 0}
 .stack>i{height:100%}
@@ -191,10 +193,6 @@ tbody tr:hover{background:var(--surface-2)}
 .mini-kpi .mk{background:var(--surface-2);border-radius:var(--r-sm);padding:10px 12px}
 .mini-kpi .mkv{font-size:18px;font-weight:800;font-family:var(--mono)}
 .mini-kpi .mkl{font-size:10px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px;margin-top:3px}
-.gpuslots{display:flex;gap:5px;margin-top:8px}
-.gs{flex:1;height:34px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;font-family:var(--mono)}
-.gs.used{background:linear-gradient(135deg,#7c3aed,#6366f1);color:#fff}
-.gs.free{background:rgba(167,139,250,.06);border:1px dashed rgba(167,139,250,.25);color:var(--text-muted)}
 .util{font-size:10px;color:var(--text-muted);font-family:var(--mono)}
 /* Infrastructure view */
 .infra-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:22px 0 -6px}
@@ -213,17 +211,6 @@ tbody tr:hover{background:var(--surface-2)}
 .infra-empty{padding:12px 10px;color:var(--text-2);font-size:12.5px}
 .nlink{background:none;border:none;padding:0;color:var(--text);font-family:var(--mono);font-size:12px;font-weight:700;cursor:pointer}
 .nlink:hover{color:var(--accent)}
-.mslots{display:inline-flex;gap:3px;vertical-align:middle}
-.mslots i{width:14px;height:14px;border-radius:3px;display:block}
-.mslots i.u{background:linear-gradient(135deg,#7c3aed,#6366f1)}
-.mslots i.f{border:1px dashed var(--border-light)}
-.mslots i.o{background:var(--border-light)}
-.gpuslots.big{margin-top:0}
-.gpuslots.big .gs{height:auto;min-height:50px;min-width:0;flex-direction:column;align-items:flex-start;justify-content:center;padding:8px 11px;font-size:11.5px;gap:2px}
-.gpuslots.big .gs.free{align-items:center}
-.gpuslots.big .gs b{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.gpuslots.big .gs small{font-family:var(--font);font-weight:500;font-size:10.5px;opacity:.9;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.gs.none{background:var(--surface-2);color:var(--text-muted);border:1px dashed var(--border-light)}
 .infra-note{font-size:12px;color:var(--text-2);margin-top:9px}
 .infra-note b{color:var(--text)}
 .ubar{display:flex;align-items:center;gap:9px;min-width:120px}
@@ -294,6 +281,116 @@ tbody tr:hover{background:var(--surface-2)}
 .src-note{font-size:11px;margin:0 0 8px;color:var(--amber)} .src-note.bad{color:var(--red)}
 .live.off{color:var(--amber)} .live.off::before{background:var(--amber);box-shadow:0 0 8px var(--amber)}
 </style>
+<style>
+/* Overhaul (2026-12): states vs alerts, compact GPU rows, the log viewer. */
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.pill.bad .cw,.pill.crit .cw{color:var(--red);font-weight:700}
+.pill.crit{border-color:rgba(248,113,113,.45)}
+.pill.info{border-color:rgba(99,102,241,.4)} .pill.info .ci{color:var(--accent);font-weight:700}
+.pill.agent{color:var(--text-2)} .pill.agent.off{color:var(--text-muted);border-style:dashed} .pill.agent.on{color:var(--text-muted)}
+.pill.agent.todo{border-color:rgba(52,211,153,.45);color:var(--green);font-weight:700}
+.pill.agent.stale{border-color:rgba(251,191,36,.35);color:var(--amber)}
+a.pill{text-decoration:none;color:inherit}
+.win{font-size:9px;font-weight:600;color:var(--text-muted);text-transform:none;letter-spacing:0;margin-left:3px}
+.srct{font-size:9px;font-weight:700;letter-spacing:.3px;color:var(--text-muted);border:1px solid var(--border);border-radius:4px;padding:0 4px;margin-left:5px;font-family:var(--font)}
+.spill{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.spill .sp-t{font-size:11px;color:var(--text-2);font-family:var(--mono)}
+.spill .sp-t.over{color:var(--amber)}
+.sprog{display:inline-block;width:48px;height:4px;border-radius:2px;background:var(--surface-2);overflow:hidden;vertical-align:middle}
+.sprog>i{display:block;height:100%;background:var(--accent)}
+.sprog.over>i{background:var(--amber)}
+.place{font-size:12px;white-space:nowrap}
+.models-tbl td.num,.act button,.spill .sp-t{white-space:nowrap}
+.act{flex-wrap:nowrap}
+.models-tbl .m-name{white-space:nowrap}
+.tier-inline{display:none}
+.models-tbl .m-id{overflow-wrap:anywhere;min-width:100px}
+.models-tbl .act{gap:3px}
+.models-tbl td{padding-left:8px;padding-right:8px}
+.drawer{overflow-x:hidden}
+.drawer .kv{grid-template-columns:120px minmax(0,1fr)}
+.drawer .kv .v{min-width:0;overflow-wrap:anywhere}
+.drawer .mini-kpi{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+.drawer .mini-kpi .mkv{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drawer .ev{overflow-wrap:anywhere}
+.place .muted{font-size:11px}
+td.num .sub,.cellsub{display:block;font-size:10.5px;color:var(--text-muted);font-family:var(--mono)}
+.state-row{display:flex;align-items:flex-start;gap:10px;padding:9px 0;border-bottom:1px solid var(--border)}
+.state-row:last-child{border-bottom:none}
+.state-row .sr-w{flex:1;min-width:0}
+.state-row .at{font-weight:600;font-size:12.5px}.state-row .ad{font-size:11px;color:var(--text-muted);margin-top:2px}
+.agent-card .ag-state{font-size:15px;font-weight:800}
+.agent-card .ag-state.on{color:var(--green)} .agent-card .ag-state.off{color:var(--text-muted)} .agent-card .ag-state.stale{color:var(--amber)}
+.argo-grid{display:flex;flex-wrap:wrap;gap:6px}
+.argo-chip{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;padding:4px 9px;border-radius:14px;border:1px solid var(--border);background:var(--bg);font-family:var(--mono)}
+.argo-chip.prog{border-color:rgba(99,102,241,.45)} .argo-chip.warn{border-color:rgba(251,191,36,.45)} .argo-chip.crit{border-color:rgba(248,113,113,.5)}
+.argo-ok{font-size:12px;color:var(--text-2);margin-top:10px}
+details.argo-more summary{cursor:pointer;font-size:11.5px;color:var(--text-muted);margin-top:8px}
+/* Infrastructure: one node, two lines. */
+.gpool{padding:9px 12px;background:var(--surface-2);font-size:11.5px;color:var(--text-2);border-bottom:1px solid var(--border);display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.gpool .gp-cost{margin-left:auto;font-family:var(--mono)}
+.gnode{padding:9px 12px;border-bottom:1px solid var(--border)}
+.gnode:last-child{border-bottom:none}
+.gnode.down{box-shadow:inset 3px 0 0 var(--red)}
+.gn-l1,.gn-l2{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.gn-l1 .gn-hw{font-size:12px;color:var(--text-2)}
+.gn-l2{margin-top:5px;padding-left:15px;font-size:11.5px;color:var(--text-2);font-family:var(--mono);gap:16px}
+.gn-l2 .gn-gpu{display:inline-flex;align-items:center;gap:6px}
+.gn-chips{margin-left:auto;display:inline-flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+.gn-note{font-family:var(--font);color:var(--text-muted)}
+.gcells{display:inline-flex;gap:2px;vertical-align:middle}
+.gcell{width:14px;height:14px;border-radius:3px;display:inline-block;background:var(--surface-2);border:1px solid var(--border-light)}
+.gcell.u1{background:rgba(52,211,153,.35);border-color:transparent}
+.gcell.u2{background:rgba(52,211,153,.7);border-color:transparent}
+.gcell.u3{background:var(--green);border-color:transparent}
+.gcell.na{background:none;border-style:dashed}
+.mchip{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:2px 8px;border-radius:5px;background:var(--surface-2);border:1px solid var(--border);border-left:3px solid var(--border-light);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.mchip.t-vllm,.mchip.t-multi-node{border-left-color:var(--green)}
+.mchip.t-llm-d,.mchip.t-llm-d-disagg{border-left-color:var(--purple)}
+.mchip.t-bedrock{border-left-color:var(--orange)}
+.mchip.free{border-style:dashed;border-left-width:1px;color:var(--text-muted);background:none}
+/* A multi-node group: its nodes are ordinary node rows; a bracket on the left
+   groups them and one model chip on the right spans them. */
+.ggroup{display:grid;grid-template-columns:minmax(0,1fr) auto;border-bottom:1px solid var(--border);box-shadow:inset 3px 0 0 var(--green)}
+.ggroup .gg-rows .gnode:last-child{border-bottom:none}
+.ggroup .gg-model{align-self:center;padding:9px 12px}
+.ggroup .gg-model .mchip{flex-direction:column;align-items:flex-start;gap:2px;white-space:normal}
+.gn-role{font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:4px;padding:0 5px}
+.gn-role{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--text-muted);min-width:56px}
+/* Log viewer */
+.logbox{margin-top:6px}
+.log-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.log-head .log-phase{font-size:12px;font-weight:700}
+.log-head .log-btns{margin-left:auto;display:flex;gap:5px}
+.log-head button,.log-new{background:var(--surface-2);border:1px solid var(--border);border-radius:5px;color:var(--text-2);cursor:pointer;font-size:11px;padding:3px 8px;font-family:var(--font)}
+.log-head button[aria-pressed="true"]{border-color:var(--accent);color:var(--text)}
+.logwrap{position:relative}
+.logview{max-height:260px;overflow:auto;white-space:pre;font-size:11.5px;line-height:1.5;margin-top:0;padding:8px 10px}
+.logview.wrap{white-space:pre-wrap;overflow-wrap:anywhere}
+.logview .ll{min-height:1em}
+.logview .ll.trunc::after{content:' … (truncated)';color:var(--text-muted)}
+.log-new{position:absolute;left:50%;transform:translateX(-50%);bottom:8px;background:var(--accent);color:#fff;border-color:var(--accent);font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.4)}
+.log-cmd{font-size:11px;margin-top:6px}
+.ev.muted{opacity:.55}
+.ev .ev-t{color:var(--text-muted);font-family:var(--mono);font-size:11px;margin-right:6px}
+details.ev-old summary{cursor:pointer;font-size:11.5px;color:var(--text-muted);margin:4px 0}
+.feed .fr .fk{color:var(--text-muted);font-size:10px;text-transform:uppercase;min-width:42px}
+@media (max-width:1180px){
+  .app{grid-template-columns:184px 1fr}
+  .main{padding:18px 18px}
+  .models-tbl th.c-act,.models-tbl td.c-act,.models-tbl .c-tier{display:none}
+  .models-tbl .tier-inline{display:block;margin-top:4px}
+  .models-tbl th{white-space:normal}
+  .models-tbl .place{white-space:normal}
+  .models-tbl td{padding-left:7px;padding-right:7px}
+  .kpi-val{font-size:22px}
+  .top{gap:10px;padding:0 14px}
+  .search{max-width:240px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}
+</style>
 </head>
 <body>
 <div class="app">
@@ -302,10 +399,12 @@ tbody tr:hover{background:var(--surface-2)}
     <div class="top-sep"></div>
     <div class="search">🔎 <input id="q" autocomplete="off" aria-label="Search models, teams, and nodes" role="combobox" aria-expanded="false" placeholder="Search models, teams, nodes…" oninput="doSearch(this.value)" onkeydown="if(event.key==='Enter'){searchGo();}else if(event.key==='Escape'){this.value='';doSearch('');}" onblur="setTimeout(()=>{const r=document.getElementById('q-res');if(r)r.className='q-res'},150)"><div id="q-res" class="q-res"></div></div>
     <div class="spacer"></div>
-    <div class="pill" id="top-cost" title="Realtime cluster cost — estimate">💲 —</div>
-    <div class="pill" id="top-health" title="Health — click for details" style="cursor:pointer" onclick="go('health',document.querySelectorAll('.nav-item')[5])"></div>
-    <div class="src-wrap"><div class="pill" id="top-sources" title="Data sources — click for details" style="cursor:pointer" role="button" tabindex="0" onclick="toggleSources()">sources</div><div class="src-pop" id="src-pop" role="dialog" aria-label="Data sources"></div></div>
-    <button class="icon-btn" title="Theme" onclick="toggleTheme()">◐</button>
+    <div class="pill" id="top-cost" title="Cluster cost now: EC2 nodes (Spot at the Spot price) plus Bedrock tokens — estimate">💲 —</div>
+    <div class="pill info" id="top-loading" role="button" tabindex="0" style="cursor:pointer;display:none" title="Models loading or waking — click for details" onclick="go('health')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}"></div>
+    <div class="pill" id="top-health" role="button" tabindex="0" title="Health — click for details" style="cursor:pointer" onclick="go('health')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}"></div>
+    <div class="pill agent" id="top-agent" role="button" tabindex="0" style="cursor:pointer;display:none" onclick="go('health')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}"></div>
+    <div class="src-wrap"><div class="pill" id="top-sources" title="Data sources — click for details" style="cursor:pointer" role="button" tabindex="0" onclick="toggleSources()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">sources</div><div class="src-pop" id="src-pop" role="dialog" aria-label="Data sources"></div></div>
+    <button class="icon-btn" title="Theme" aria-label="Toggle light or dark theme" onclick="toggleTheme()">◐</button>
     <div class="live" id="live" aria-live="polite" role="status">connecting…</div>
   </div>
 
@@ -327,30 +426,26 @@ tbody tr:hover{background:var(--surface-2)}
       <div class="kpis" id="kpis"></div>
       <div class="cols-3" style="margin-top:22px">
         <div class="card">
-          <div class="card-h"><h3>Top models by traffic</h3><a onclick="go('models',document.querySelectorAll('.nav-item')[1])">View all →</a></div>
-          <table><thead><tr><th>Model</th><th>Tier</th><th class="num">req/min</th><th class="num">p95</th><th class="num">$/hr</th></tr></thead><tbody id="ov-models"></tbody></table>
+          <div class="card-h"><h3>Models</h3><a href="#models" onclick="event.preventDefault();go('models')">View all →</a></div>
+          <table><thead><tr><th>Model</th><th>State</th><th>Placement</th><th class="num">req/min<span class="win" id="ov-win"></span></th><th class="num">$/hr</th></tr></thead><tbody id="ov-models"></tbody></table>
         </div>
         <div style="display:flex;flex-direction:column;gap:16px">
           <div class="card">
-            <div class="card-h"><h3>Cost</h3><a onclick="go('cost',document.querySelectorAll('.nav-item')[3])">Breakdown →</a></div>
-            <div style="font-size:24px;font-weight:800;font-family:var(--mono);color:var(--green)"><span id="cost-hr-mini">$0.00</span><span style="font-size:12px;color:var(--text-2)">/hr</span></div>
-            <div class="muted" style="font-size:11px" id="cost-mo-mini">~$0/mo if steady</div>
+            <div class="card-h"><h3>Cost now</h3><a href="#cost" onclick="event.preventDefault();go('cost')">Breakdown →</a></div>
+            <div style="font-size:24px;font-weight:800;font-family:var(--mono);color:var(--green)"><span id="cost-hr-mini">—</span><span style="font-size:12px;color:var(--text-2)">/hr</span></div>
+            <div class="muted" style="font-size:11px" id="cost-mo-mini"></div>
             <div class="stack" id="cost-stack"></div>
             <div class="legend" id="cost-legend"></div>
-          </div>
-          <div class="card">
-            <div class="card-h"><h3>GPU utilization</h3><a onclick="go('infra',document.querySelectorAll('.nav-item')[4])">Nodes →</a></div>
-            <div id="gpu-bars"></div>
           </div>
         </div>
       </div>
       <div class="cols" style="margin-top:16px">
         <div class="card">
-          <div class="card-h"><h3>Health &amp; Self-Healing</h3><a onclick="go('health',document.querySelectorAll('.nav-item')[5])">All →</a></div>
+          <div class="card-h"><h3>Needs attention</h3><a href="#health" onclick="event.preventDefault();go('health')">Health →</a></div>
           <div id="ov-health"></div>
         </div>
         <div class="card">
-          <div class="card-h"><h3>Activity</h3></div>
+          <div class="card-h"><h3>Activity</h3><span class="muted" style="font-size:11px" id="ov-feed-sub"></span></div>
           <div class="feed" id="ov-feed"></div>
         </div>
       </div>
@@ -361,19 +456,19 @@ tbody tr:hover{background:var(--surface-2)}
       <div class="vhead"><div class="vtitle">Models</div><div class="vsub">Every model behind one LiteLLM <code>/v1</code> API · click a row for details</div></div>
       <div class="tabs" id="model-tabs"></div>
       <div class="card" style="padding:6px 10px">
-        <table><thead><tr><th>Model</th><th>Tier</th><th>Status</th><th class="num">GPU</th><th class="num">req/min</th><th class="num">p50 / p95</th><th class="num">tok/s</th><th class="num">err</th><th class="num">$/hr</th><th>Actions</th></tr></thead><tbody id="models-body"></tbody></table>
+        <table class="models-tbl"><thead id="models-head"></thead><tbody id="models-body"></tbody></table>
       </div>
     </div>
 
     <!-- TEAMS -->
     <div class="view" id="v-teams">
-      <div class="vhead"><div class="vtitle">Teams</div><div class="vsub">Per-team namespaces, budgets, rate limits &amp; scoped API keys (AITeam)</div></div>
+      <div class="vhead"><div class="vtitle">Teams</div><div class="vsub">Teams onboarded by the platform's operators: namespace, budget, rate limits and a scoped API key each</div></div>
       <div class="cols" id="teams-grid"></div>
     </div>
 
     <!-- COST -->
     <div class="view" id="v-cost">
-      <div class="vhead"><div class="vtitle">Cost</div><div class="vsub" id="cost-sub">on-demand estimate · spot ≈0.35× · GPU is the driver</div></div>
+      <div class="vhead"><div class="vtitle">Cost</div><div class="vsub" id="cost-sub">Spot nodes at their Spot price · GPU is the driver</div></div>
       <div class="kpis" id="cost-kpis" style="grid-template-columns:repeat(4,1fr)"></div>
       <div class="cols-3" style="margin-top:20px">
         <div class="card"><div class="card-h"><h3>Cost by model</h3></div><div id="cost-by-model"></div></div>
@@ -393,8 +488,7 @@ tbody tr:hover{background:var(--surface-2)}
       <div class="card" id="infra-attn"></div>
       <div class="infra-tools">
         <input id="infra-q" class="infra-q" type="search" autocomplete="off" aria-label="Filter nodes" placeholder="Filter nodes by name, type, pool, zone or model…" oninput="infraRefresh()">
-        <div class="tab" id="infra-free" role="button" tabindex="0" aria-pressed="false" onclick="infraToggleFree()">Free GPU slots only</div>
-        <div class="tab" id="infra-expand" role="button" tabindex="0" onclick="infraExpandAll()">Expand all</div>
+        <div class="tab" id="infra-free" role="button" tabindex="0" aria-pressed="false" onclick="infraToggleFree()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">Free GPU slots only</div>
       </div>
       <div class="sec-title">GPU nodes</div>
       <div class="card infra-card" id="infra-gpu"></div>
@@ -406,10 +500,16 @@ tbody tr:hover{background:var(--surface-2)}
 
     <!-- HEALTH -->
     <div class="view" id="v-health">
-      <div class="vhead"><div class="vtitle">Health &amp; Self-Healing</div><div class="vsub">Degradations, GitOps sync &amp; Platform Health Agent approvals</div></div>
+      <div class="vhead"><div class="vtitle">Health</div><div class="vsub" id="health-sub">Alerts need a person; states in progress do not (yet)</div></div>
       <div class="cols-3">
-        <div class="card"><div class="card-h"><h3>Alerts &amp; investigations</h3></div><div id="health-alerts"></div></div>
-        <div class="card"><div class="card-h"><h3>ArgoCD sync</h3></div><div id="argo-sync"></div></div>
+        <div style="display:flex;flex-direction:column;gap:16px">
+          <div class="card"><div class="card-h"><h3>Alerts &amp; investigations</h3></div><div id="health-alerts"></div></div>
+          <div class="card"><div class="card-h"><h3>States in progress</h3><span class="muted" style="font-size:11px">elapsed / budget before it becomes an alert</span></div><div id="health-states"></div></div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:16px">
+          <div class="card agent-card"><div class="card-h"><h3>Health Agent</h3></div><div id="health-agent"></div></div>
+          <div class="card"><div class="card-h"><h3>Argo CD</h3></div><div id="argo-sync"></div></div>
+        </div>
       </div>
     </div>
   </div>
@@ -426,7 +526,7 @@ const TIERS = {
   vllm: ['vLLM', 'b-vllm'],
   'llm-d': ['llm-d', 'b-llmd'],
   'llm-d-disagg': ['llm-d P/D', 'b-disagg'],
-  ft: ['fine-tuned', 'b-ft'],
+  'multi-node': ['vLLM multi-node', 'b-mn'],
 };
 const MTABS = [
   ['all', 'All'],
@@ -434,7 +534,7 @@ const MTABS = [
   ['vllm', 'vLLM'],
   ['llm-d', 'llm-d'],
   ['llm-d-disagg', 'llm-d P/D'],
-  ['ft', 'Fine-tuned'],
+  ['multi-node', 'Multi-node'],
 ];
 let D = {
   models: [],
@@ -453,10 +553,6 @@ let mtab = 'all',
   selectedNode = null,
   selectedTeam = null,
   curV = 'overview',
-  prevM = {},
-  prevN = null,
-  prevS = {},
-  activity = [],
   invs = [],
   lastSearch = [];
 const NAVIX = { overview: 0, models: 1, teams: 2, cost: 3, infra: 4, health: 5 };
@@ -487,7 +583,7 @@ function relTime(iso) {
   if (d < 86400) return Math.round(d / 3600) + 'h';
   return Math.round(d / 86400) + 'd';
 }
-const hist = { rpm: [], tok: [], cost: [], gpu: [] };
+const hist = { rpm: [], cost: [] };
 const $ = (id) => document.getElementById(id);
 // The one escaping helper: every value interpolated into HTML goes through
 // esc() or a number formatter below. Values never go into inline JavaScript:
@@ -512,28 +608,126 @@ const num = (n) =>
 const ms = (v) => (v == null ? '—' : esc(v) + 'ms');
 const tierLabel = (t) => (TIERS[t] || ['?'])[0];
 const tierBadge = (t) => {
-  const x = TIERS[t] || ['?', 'b-ray'];
+  const x = TIERS[t] || ['?', 'b-none'];
   return `<span class="badge2 ${x[1]}">${x[0]}</span>`;
 };
-// Model state -> [class of its dot and pill, words]. Two states are no
-// problem and never an alert: "scaled-to-zero" (an llm-d model idle at zero
-// replicas: holds no GPU, costs nothing, the next request starts it) and
-// "waking" (starting from zero within the time its router holds a request;
-// after that the backend reports "deploying").
-const mstate = (s) =>
-  s === 'running'
-    ? ['ok', 'running']
-    : s === 'error'
-      ? ['bad', 'error']
-      : s === 'waking'
-        ? ['info', 'waking']
-        : s === 'scaled-to-zero'
-          ? ['zero', 'scaled to zero']
-          : ['warn', 'deploying'];
-const mdot = (m) => `<span class="dot ${mstate(m.status)[0]}"></span>`;
-const mpill = (m) => `<span class="st ${mstate(m.status)[0]}">${mstate(m.status)[1]}</span>`;
-const mquiet = (m) => m.status === 'scaled-to-zero' || m.status === 'waking';
-const modeCls = (t) => (t === 'ft' ? 'b-ft' : (TIERS[t] || ['', 'b-ray'])[1]);
+// The backend's model `state` -> [class of its dot and pill, words]. Only
+// "failed" and "degraded" are problems; the others are states in progress or
+// at rest. Two are never an alert: "scaled-to-zero" (an llm-d model idle at
+// zero replicas: holds no GPU, costs nothing, the next request starts it)
+// and "waking" (starting from zero within the time its router holds a
+// request; after that the backend reports "waiting-for-capacity").
+const MSTATE = {
+  serving: ['ok', 'serving'],
+  loading: ['info', 'loading'],
+  waking: ['info', 'waking'],
+  'waiting-for-capacity': ['info', 'waiting for capacity'],
+  'scaled-to-zero': ['zero', 'scaled to zero'],
+  failed: ['bad', 'failed'],
+  degraded: ['warn', 'degraded'],
+};
+const mstateOf = (m) => MSTATE[m && m.state] || ['warn', 'deploying'];
+const mServing = (m) => m.state === 'serving';
+const mdot = (m) => `<span class="dot ${mstateOf(m)[0]}"></span>`;
+const mpill = (m) => `<span class="st ${mstateOf(m)[0]}">${mstateOf(m)[1]}</span>`;
+// A multi-node model counts nodes: a group serves once every node of it is ready.
+const groupReady = (m) => `${m.group.ready} of ${m.group.nodes * (m.replicas || 1)} nodes ready`;
+const groupProgress = (m) => (m.group && !mServing(m) ? ` <span class="muted">${groupReady(m)}</span>` : '');
+const mquiet = (m) => m.state === 'scaled-to-zero' || m.state === 'waking';
+const nowS = () => Date.now() / 1000;
+const isNum = (v) => typeof v === 'number' && isFinite(v);
+// Seconds as "42s", "4m", "1h05m"; `precise` keeps the seconds under an hour ("7m04s").
+function dur(sec, precise) {
+  if (!isNum(sec)) return '—';
+  const s = Math.max(0, Math.round(sec));
+  if (s < 60) return s + 's';
+  if (s < 3600) {
+    const m = Math.floor(s / 60),
+      r = s % 60;
+    return precise && r ? `${m}m${String(r).padStart(2, '0')}s` : m + 'm';
+  }
+  return `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
+}
+// Dollars, or "—" when unknown (never $0.00 for unknown).
+const usdOr = (v) => (isNum(v) ? '$' + v.toFixed(2) : '—');
+const pctTxt = (v) => (isNum(v) ? Math.round(v) + '%' : '—');
+const gib = (mi) => (isNum(mi) ? (mi / 1024).toFixed(1) : '—');
+// Every number says its window (the backend's `windows`).
+const win = (k) => (D.windows || {})[k] || '—';
+const winWords = (k) => {
+  const w = String(win(k));
+  const m = /^(\d+)\s*([smh])$/.exec(w);
+  if (!m) return w;
+  return k === 'now' ? `last ${m[1]} ${m[2]}` : `${m[1]}-${{ s: 'sec', m: 'min', h: 'hour' }[m[2]]} avg`;
+};
+const srcTag = (m) =>
+  m.latencySource === 'vllm'
+    ? '<span class="srct" title="measured by vLLM (its histograms, via Prometheus)">vLLM</span>'
+    : m.latencySource === 'litellm'
+      ? '<span class="srct" title="measured at LiteLLM (streamed requests only; coarse buckets)">LiteLLM</span>'
+      : '';
+const capWord = (c) => {
+  const x = capName(c);
+  return x === 'spot' ? 'Spot' : x || '—';
+};
+const gpuShort = (g) => String(g || '').replace(/^NVIDIA\s+/i, '');
+// Where a model runs: "g7.2xlarge · RTX PRO 4500 · Spot", "2× g6.8xlarge · L4 · on-demand".
+function placementText(m) {
+  if (m.tier === 'bedrock') return 'Bedrock · serverless';
+  const p = m.placement;
+  if (!p || !p.instance) return null;
+  const gpus = p.gpus > 1 ? ' ×' + p.gpus : '';
+  return `${p.count > 1 ? p.count + '× ' : ''}${p.instance} · ${gpuShort(p.gpu) || 'GPU'}${gpus} · ${capWord(p.capacityType)}`;
+}
+function placementHTML(m) {
+  const t = placementText(m);
+  if (t) return `<span class="place${m.tier === 'bedrock' ? ' muted' : ''}">${esc(t)}</span>`;
+  const g = m.gpu && m.gpu !== '—' ? esc(m.gpu) : '—';
+  return `<span class="place muted">${g}${m.placement === null && !mServing(m) ? ' · no node yet' : ''}</span>`;
+}
+// States in progress (contract `states`): pills with elapsed / budget and the load phase.
+const STATE_WORD = {
+  'model-loading': 'loading',
+  'model-waking': 'waking',
+  'waiting-for-capacity': 'waiting for capacity',
+  'node-joining': 'joining',
+  'argo-progressing': 'syncing',
+  'argo-outofsync': 'out of sync',
+};
+const PHASE_WORD = { image: 'image', weights: 'weights', compile: 'compile', 'cuda-graphs': 'CUDA graphs', starting: 'starting' };
+const PHASE_LONG = {
+  image: 'Pulling the image',
+  weights: 'Loading weights',
+  compile: 'Compiling',
+  'cuda-graphs': 'Capturing CUDA graphs',
+  starting: 'Starting the API server',
+};
+// The object a state is about, short: a node's host name, an app's name.
+const stateObjName = (s) => {
+  const o = String(s.obj || '');
+  return o.startsWith('node/') ? o.slice(5).split('.')[0] : o.split('/').pop();
+};
+const stateWord = (s) => STATE_WORD[s.kind] || String(s.kind || 'in progress');
+const stateOver = (s) => isNum(s.since) && isNum(s.budget) && nowS() - s.since > s.budget;
+function stateTiming(s) {
+  const parts = [];
+  if (isNum(s.since)) parts.push(dur(nowS() - s.since) + (isNum(s.budget) ? ' / ' + dur(s.budget) : ''));
+  if (s.phase) parts.push((PHASE_WORD[s.phase] || s.phase) + (isNum(s.progress) ? ' ' + Math.round(s.progress * 100) + '%' : ''));
+  return parts.join(' · ');
+}
+function stateBar(s) {
+  if (!isNum(s.since) || !isNum(s.budget) || !s.budget) return '';
+  const w = Math.min(100, Math.max(3, ((nowS() - s.since) / s.budget) * 100));
+  return `<span class="sprog${stateOver(s) ? ' over' : ''}" title="time used of its budget"><i style="width:${w.toFixed(0)}%"></i></span>`;
+}
+const modelStates = (name) => (D.states || []).filter((s) => s.model === name);
+const modelState = (m) => modelStates(m.name)[0] || null;
+// The state pill of a model: its word, then elapsed / budget · phase when in progress.
+function mstatePill(m) {
+  const s = modelState(m);
+  const t = s ? stateTiming(s) : '';
+  return `<span class="spill">${mpill(m)}${t ? `<span class="sp-t${stateOver(s) ? ' over' : ''}">${esc(t)}</span>${stateBar(s)}` : ''}</span>`;
+}
 const spark = (pts, c = 'var(--accent)', w = 54, h = 18) => {
   const p = (pts || []).filter((x) => x != null);
   if (p.length < 2) return '';
@@ -571,6 +765,8 @@ const DATA_SECTIONS = [
   ['provisioning', []],
 ];
 const K8S_SECTIONS = ['nodes', 'pods', 'endpoints', 'nodeAlerts', 'cost', 'approvals', 'meta'];
+// Sections /data.json carries as they are (absent until the backend's first derive).
+const NEW_SECTIONS = ['states', 'attention', 'healthAgent', 'activity', 'logs', 'windows', 'gpuSummary'];
 let S = {},
   k8sAt = 0,
   conn = 'connecting',
@@ -584,6 +780,7 @@ let S = {},
 function toD(sec) {
   const d = {};
   for (const [k, def] of DATA_SECTIONS) d[k] = sec[k] == null ? def : sec[k];
+  for (const k of NEW_SECTIONS) if (sec[k] != null) d[k] = sec[k];
   const a = sec.approvals || {},
     meta = sec.meta || {},
     st = sec.status || {};
@@ -599,15 +796,11 @@ function toD(sec) {
     ts: k8sAt,
   });
 }
-function setData(d) {
-  D = d;
-  diffActivity();
-}
 function applySections(sections, full) {
   const before = JSON.stringify(S.approvals || null);
   S = full ? Object.assign({}, sections) : Object.assign({}, S, sections);
   if (Object.keys(sections).some((k) => K8S_SECTIONS.includes(k))) k8sAt = Date.now() / 1000;
-  setData(toD(S));
+  D = toD(S);
   if (!started) {
     started = true;
     pushHist();
@@ -690,7 +883,8 @@ function stopPolling() {
   pollTimer = retryTimer = null;
 }
 async function loadInvestigations() {
-  if (!(S.approvals || {}).available) {
+  const ha = S.healthAgent;
+  if (!(S.approvals || {}).available || (ha && ha.state === 'off' && !ha.pending)) {
     invs = [];
     return;
   }
@@ -717,14 +911,17 @@ function srcOf(name) {
 // True when the source has delivered data at least once (shown, maybe old).
 function srcHasData(name) {
   const x = srcOf(name);
-  return !!x && (x.state === 'ok' || x.state === 'stale' || !!x.lastSuccess);
+  return !!x && (x.state === 'ok' || !!x.lastSuccess);
 }
 // '' when the source is ok; otherwise a note for the panel that uses it.
 function srcNote(name) {
   const x = srcOf(name);
   if (!x || x.state === 'ok') return '';
   if (x.state === 'stale')
-    return `<div class="src-note">as of ${esc(x.lastSuccess ? hhmm(x.lastSuccess) : '—')}</div>`;
+    // Stale without a success yet: the source has not answered since the backend started.
+    return x.lastSuccess
+      ? `<div class="src-note">as of ${esc(hhmm(x.lastSuccess))}</div>`
+      : `<div class="src-note">no data yet: ${esc(short(x.detail || 'waiting for the first answer'))}</div>`;
   const why = short(x.lastError || x.detail || x.state);
   return x.lastSuccess
     ? `<div class="src-note bad">unavailable since ${esc(hhmm(x.lastSuccess))}: ${esc(why)}</div>`
@@ -764,123 +961,38 @@ function pushHist() {
     hist.rpm,
     m.reduce((s, x) => s + (x.rpm || 0), 0),
   );
-  push(hist.tok, Math.round(m.reduce((s, x) => s + (x.tps || 0), 0) * 60));
   push(hist.cost, (D.cost || {}).hourly || 0);
-  const g = (D.gpu || []).flatMap((x) => x.util || []);
-  push(hist.gpu, g.length ? Math.round(g.reduce((a, b) => a + b, 0) / g.length) : 0);
 }
-function diffActivity() {
-  const t = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const cur = {};
-  (D.models || []).forEach((m) => (cur[m.name] = mstate(m.status)[1]));
-  for (const n in cur) {
-    if (!(n in prevM)) activity.unshift([t, `Model "${n}" appeared → ${cur[n]}`]);
-    else if (prevM[n] !== cur[n]) activity.unshift([t, `Model "${n}" → ${cur[n]}`]);
-  }
-  for (const n in prevM) {
-    if (!(n in cur)) activity.unshift([t, `Model "${n}" removed`]);
-  }
-  prevM = cur;
-  const curN = {};
-  (D.nodes || []).forEach((nd) => (curN[nd.name] = nd.instance || 'node'));
-  if (prevN !== null) {
-    for (const nm in curN) {
-      if (!(nm in prevN)) activity.unshift([t, `Node ${nm.split('.')[0]} (${curN[nm]}) joined`]);
-    }
-    for (const nm in prevN) {
-      if (!(nm in curN)) activity.unshift([t, `Node ${nm.split('.')[0]} removed`]);
-    }
-  }
-  prevN = curN;
-  const curS = {};
-  (D.autoscaling || []).forEach((a) => {
-    const k = a.pool + (a.role ? ' (' + a.role + ')' : '');
-    curS[k] = a.current;
-  });
-  for (const k in curS) {
-    if (k in prevS && prevS[k] !== curS[k])
-      activity.unshift([t, `⇅ ${k} scaled ${prevS[k]} → ${curS[k]} replicas`]);
-  }
-  prevS = curS;
-  while (activity.length > 18) activity.pop();
-  if (!activity.length) activity = [[t, 'Connected to cluster']];
+// Alerts: a person should look. They come only from the backend's
+// `attention` (one classifier for every screen and the agent).
+function attnTarget(a) {
+  const o = String(a.obj || '');
+  if (a.model && (D.models || []).some((m) => m.name === a.model)) return ['model', a.model];
+  if (o.startsWith('node/')) return ['node', o.slice(5)];
+  if (o.startsWith('argocd/')) return ['link', 'argocd'];
+  return ['view', 'infra'];
 }
-
-function alertList() {
-  const out = [];
-  (D.models || []).forEach((m) => {
-    // Scaled to zero and waking from zero are no alerts. Their router still
-    // is (it must hold the request that wakes the model); a stored LiteLLM
-    // health check is not (no replica was there to answer it).
-    if (m.status !== 'running' && !mquiet(m)) {
-      const d = m.deploy || {};
-      let reason = '';
-      if (m.reconcileError) reason = m.reconcileError;
-      else if (d.provisioning && d.provisioning.length)
-        reason = 'waiting for GPU node — ' + d.provisioning[0].reason;
-      else if (d.waiting && d.waiting.reason) reason = d.waiting.reason;
-      else if (d.events && d.events.length) {
-        const w = d.events.find((e) => e.type === 'Warning') || d.events[0];
-        reason = w.reason;
-      }
-      const sev = m.status === 'error' || (d.provisioning && d.provisioning.length) ? 'crit' : 'warn';
-      out.push({
-        icon: m.status === 'error' ? '✗' : '⚠',
-        sev,
-        t: `${m.name} · ${m.status}`,
-        d: reason
-          ? `${tierLabel(m.tier)} · ${reason}`
-          : `${tierLabel(m.tier)} · ${m.availableReplicas || 0}/${m.replicas || 1} replicas ready`,
-        open: ['model', m.name],
-      });
-    } else if ((m.tier === 'llm-d' || m.tier === 'llm-d-disagg') && m.router && m.router !== 'Healthy')
-      out.push({
-        icon: '⚠',
-        sev: 'warn',
-        t: `${m.name} · router ${m.router}`,
-        d: 'llm-d EPP/router not yet Healthy',
-        open: ['model', m.name],
-      });
-    else if (!mquiet(m) && m.health && m.health.toLowerCase() !== 'healthy')
-      out.push({
-        icon: '⚠',
-        sev: 'warn',
-        t: `${m.name} · ${m.health}`,
-        d: 'LiteLLM health check',
-        open: ['model', m.name],
-      });
-  });
-  (D.provisioning || []).slice(0, 1).forEach((e) =>
-    out.push({
-      icon: '☁',
-      sev: 'crit',
-      t: `GPU capacity · ${e.reason}`,
-      d: e.message,
-      open: ['view', 'infra'],
-    }),
-  );
-  (D.argocd || []).forEach((a) => {
-    if (a.sync !== 'Synced' || a.health !== 'Healthy')
-      out.push({
-        icon: '🚢',
-        sev: a.health === 'Degraded' || a.health === 'Missing' ? 'crit' : 'warn',
-        t: `ArgoCD · ${a.name}`,
-        d: `${a.sync} · ${a.health}`,
-        open: ['link', 'argocd'],
-      });
-  });
-  (D.nodeAlerts || []).forEach((a) =>
-    out.push({
-      icon: '🖥',
-      sev: a.issue === 'NotReady' ? 'crit' : 'warn',
-      t: `Node ${a.node} · ${a.issue}`,
-      d: 'EKS node condition',
-      open: ['node', a.node],
-    }),
-  );
-  return out;
+function alerts() {
+  return (D.attention || [])
+    .map((a) => ({
+      icon: a.sev === 'crit' ? '✗' : '⚠',
+      sev: a.sev === 'crit' ? 'crit' : 'warn',
+      t: a.message || a.kind || 'needs attention',
+      d: [a.detail, isNum(a.since) ? 'for ' + dur(nowS() - a.since) : ''].filter(Boolean).join(' · '),
+      open: attnTarget(a),
+    }))
+    .sort((x, y) => (x.sev === y.sev ? 0 : x.sev === 'crit' ? -1 : 1));
 }
-
+const alertList = alerts;
+// The Platform Health Agent's state and the fix proposals it waits on (the
+// backend's `healthAgent`; none before the backend's first derive).
+function agentInfo() {
+  const h = D.healthAgent;
+  if (!h) return { state: null, reason: '', pending: 0, updatedAt: null };
+  return { state: h.state || 'unknown', reason: h.reason || '', pending: isNum(h.pending) ? h.pending : 0, updatedAt: h.updatedAt };
+}
+const AGENT_HOWTO =
+  'To enable it: create the platform-health-agent-secrets Secret (Kiro API key) in the ai-platform namespace, then restart the event watcher (kubectl -n ai-platform rollout restart deploy/event-watcher). See PLATFORM-HEALTH-AGENT.md.';
 function renderAll() {
   topSources();
   degradedBanner();
@@ -889,7 +1001,6 @@ function renderAll() {
   topbar();
   ovModels();
   costMini();
-  gpuBars();
   ovHealth();
   ovFeed();
   modelTabs();
@@ -914,148 +1025,203 @@ function ovSub() {
   s.textContent = parts.join(' · ');
 }
 
-function topbar() {
+// Bedrock $/hr: the backend's figure; null without Bedrock models or while
+// LiteLLM's traffic is unread (unknown, never $0.00).
+function bedrockHourly() {
   const c = D.cost || {};
-  $('top-cost').innerHTML =
-    `💲 <b class="cg">$${(c.hourly || 0).toFixed(2)}</b>/hr · ~$${Math.round(c.monthly || 0).toLocaleString()}/mo`;
-  const al = alertList().length,
-    ap = D.approvals_pending || 0;
+  const any = (D.models || []).some((m) => m.tier === 'bedrock');
+  return any && isNum(c.bedrockHourly) ? c.bedrockHourly : null;
+}
+function costNow() {
+  const c = D.cost || {},
+    bed = bedrockHourly();
+  return { nodes: isNum(c.hourly) ? c.hourly : null, bed, total: isNum(c.hourly) ? c.hourly + (bed || 0) : null };
+}
+const loadingStates = () =>
+  (D.states || []).filter((x) => x.kind === 'model-loading' || x.kind === 'model-waking');
+
+function topbar() {
+  const c = D.cost || {},
+    k = costNow();
+  put(
+    'top-cost',
+    k.nodes == null
+      ? '💲 —'
+      : `💲 <b class="cg">$${k.nodes.toFixed(2)}</b>/hr nodes${k.bed != null ? ` · +$${k.bed.toFixed(2)} Bedrock` : ''}`,
+  );
+  $('top-cost').title =
+    'Cluster cost now: EC2 nodes (Spot at the Spot price) plus Bedrock tokens' +
+    (isNum(c.monthly) ? ` · nodes ~$${Math.round(c.monthly).toLocaleString()}/mo if steady` : '') +
+    ' · excludes the EKS control plane, NAT, load balancers and EBS';
+  const ld = new Set(loadingStates().map((x) => x.model || x.obj)).size;
+  const lp = $('top-loading');
+  lp.style.display = ld ? '' : 'none';
+  put('top-loading', ld ? `<span class="ci">⏳ ${ld} loading</span>` : '');
+  const al = alerts(),
+    crit = al.some((a) => a.sev === 'crit');
   const p = $('top-health');
-  p.className = 'pill' + (al || ap ? ' warn' : '');
-  p.innerHTML =
-    al || ap
-      ? `<span class="cw">⚠ ${al}</span> alerts · <b>${ap}</b> approval${ap === 1 ? '' : 's'}`
-      : `✓ healthy`;
+  p.className = 'pill' + (al.length ? (crit ? ' crit' : ' warn') : '');
+  put('top-health', al.length ? `<span class="cw">⚠ ${al.length}</span> needs attention` : `<span class="cg">✓ healthy</span>`);
+  topAgent();
   const nm = $('nav-mcount');
   if (nm) nm.textContent = (D.models || []).length || '';
   const hb = $('nav-hbadge');
   if (hb) {
-    const n = al + ap;
+    const n = al.length + agentInfo().pending;
     hb.textContent = n || '';
     hb.style.display = n ? '' : 'none';
   }
 }
+// Health Agent chip: "Health Agent: off" (grey, how to enable in the tooltip),
+// "Health Agent: on" (muted), "Health Agent: stale" (amber), "Health Agent:
+// N fixes to approve" (highlighted) when it waits on you.
+const AGENT = 'Health Agent';
+function topAgent() {
+  const a = agentInfo(),
+    el = $('top-agent');
+  let html = '',
+    cls = 'pill agent',
+    title = '';
+  if (a.pending > 0 && a.state !== 'off') {
+    html = `${AGENT}: ${a.pending} fix${a.pending === 1 ? '' : 'es'} to approve`;
+    cls += ' todo';
+    title = 'The Health Agent proposes fixes — open Health to review them';
+  } else if (a.state === 'off') {
+    html = `${AGENT}: off`;
+    cls += ' off';
+    title = `${a.reason || 'The Health Agent is off'}. ${AGENT_HOWTO}`;
+  } else if (a.state === 'on') {
+    html = `${AGENT}: on`;
+    cls += ' on';
+    title = 'Watching events; it investigates failures and proposes fixes for you to approve.';
+  } else if (a.state === 'stale') {
+    html = `${AGENT}: stale`;
+    cls += ' stale';
+    title = `No heartbeat from the event watcher for over 5 minutes (last ${ago(a.updatedAt)}). Check the event-watcher pod in ai-platform.`;
+  } else if (a.state === 'unknown') {
+    html = `${AGENT}: unknown`;
+    cls += ' off';
+    title = 'The dashboard cannot read the agent’s heartbeat (agent database unreachable?).';
+  }
+  el.className = cls;
+  el.title = title;
+  el.style.display = html ? '' : 'none';
+  put('top-agent', esc(html));
+}
 
 function kpis() {
   const m = D.models || [],
-    c = D.cost || {},
     s = { litellm: srcHasData('litellm-metrics'), dcgm: srcHasData('dcgm') };
-  // "live" = serving now. A model scaled to zero or waking from zero is
-  // neither live nor deploying; it gets its own count.
-  const live = m.filter((x) => x.status === 'running').length,
-    zero = m.filter((x) => x.status === 'scaled-to-zero').length,
-    waking = m.filter((x) => x.status === 'waking').length,
-    dep = m.length - live - zero - waking;
-  const al = alertList().length,
-    ap = D.approvals_pending || 0;
+  const al = alerts(),
+    crit = al.filter((a) => a.sev === 'crit').length,
+    pend = agentInfo().pending;
+  // "live" = serving now; each other state counts for itself.
+  const count = (f) => m.filter(f).length;
+  const parts = [
+    [count((x) => x.state === 'serving'), 'live'],
+    [count((x) => x.state === 'loading'), 'loading'],
+    [count((x) => x.state === 'waiting-for-capacity'), 'waiting for capacity'],
+    [count((x) => x.state === 'waking'), 'waking'],
+    [count((x) => x.state === 'scaled-to-zero'), 'scaled to zero'],
+    [count((x) => x.state === 'failed' || x.state === 'degraded'), 'failing'],
+  ];
+  const sub = parts.filter((x, i) => i === 0 || x[0]).map((x) => `${x[0]} ${x[1]}`).join(' · ');
+  const hasNow = m.some((x) => isNum(x.rpmNow));
+  // Traffic is known when LiteLLM answers and the backend gave a number (null: not read yet).
+  const traffic = !!s.litellm && m.some((x) => isNum(x.rpm) || isNum(x.rpmNow));
+  const rpm5 = m.reduce((a, x) => a + (x.rpm || 0), 0),
+    rpmNow = m.reduce((a, x) => a + (x.rpmNow || 0), 0),
+    tok = Math.round(m.reduce((a, x) => a + (x.tps || 0), 0) * 60);
+  const k = costNow();
+  const g = gpuSummary();
   const cards = [
+    { l: 'Models', v: m.length, s: sub, c: 'var(--accent)' },
     {
-      l: 'Models',
-      v: m.length,
-      s: `${live} live${zero ? ` · ${zero} scaled to zero` : ''}${waking ? ` · ${waking} waking` : ''}${dep ? ` · ${dep} deploying` : ''}`,
-      c: 'var(--accent)',
-    },
-    {
-      l: 'Requests',
-      v: s.litellm ? num(hist.rpm.at(-1) || 0) : '—',
-      s: s.litellm ? '/min' : 'metrics unavailable',
-      sp: s.litellm ? hist.rpm : null,
+      l: hasNow ? `Traffic · req/min now` : `Traffic · req/min`,
+      v: traffic ? num(hasNow ? Math.round(rpmNow * 10) / 10 : rpm5) : '—',
+      s: traffic
+        ? hasNow
+          ? `<span title="${esc(winWords('now'))}">now (${esc(win('now'))})</span> · ${esc(winWords('traffic'))} ${num(rpm5)} · ${num(tok)} tok/min`
+          : `${esc(winWords('traffic'))} · ${num(tok)} output tok/min`
+        : 'metrics unavailable',
+      sp: traffic ? hist.rpm : null,
       c: 'var(--green)',
     },
     {
-      l: 'Tokens',
-      v: s.litellm ? num(hist.tok.at(-1) || 0) : '—',
-      s: s.litellm ? '/min' : '',
-      sp: s.litellm ? hist.tok : null,
-      c: 'var(--cyan)',
-    },
-    {
-      l: 'Cost',
-      v: '$' + (c.hourly || 0).toFixed(2),
-      s: `/hr · ~$${Math.round(c.monthly || 0).toLocaleString()}/mo`,
+      l: 'Cost · $/hr',
+      v: usdOr(k.total),
+      s:
+        k.nodes == null
+          ? 'no price yet'
+          : `nodes $${k.nodes.toFixed(2)}${k.bed != null ? ` + Bedrock $${k.bed.toFixed(2)}` : ''}`,
       sp: hist.cost,
       c: 'var(--green)',
       cls: 'good',
     },
     {
-      l: 'GPU util',
-      v: s.dcgm && (D.gpu || []).length ? (hist.gpu.at(-1) || 0) + '%' : '—',
-      s: s.dcgm && (D.gpu || []).length ? `${(D.gpu || []).length} GPU node(s)` : 'no GPU nodes',
-      sp: s.dcgm ? hist.gpu : null,
+      l: 'GPUs busy',
+      v: s.dcgm && g ? `${g.busy} / ${g.total}` : '—',
+      s: s.dcgm && g ? `avg ${pctTxt(g.avgUtil)} · max ${pctTxt(g.maxUtil)}` : srcHasData('dcgm') ? 'no GPU nodes' : 'GPU metrics unavailable',
+      t: 'DCGM GPU_UTIL: share of time a kernel ran. It reads 100% with a single user, so 100% is not "full".',
       c: 'var(--purple)',
     },
     {
-      l: 'Health',
-      v: al,
-      s: ap ? `<span class="down">${ap} fix ready</span>` : al ? 'needs attention' : 'all clear',
+      l: 'Needs attention',
+      v: al.length,
+      s:
+        (al.length ? `${crit ? crit + ' critical · ' : ''}${al.length - crit ? al.length - crit + ' warning' : ''}`.replace(/ · $/, '') : 'all clear') +
+        (loadingStates().length ? ` · ${loadingStates().length} loading` : '') +
+        (pend ? ` · <span class="down">${pend} fix${pend === 1 ? '' : 'es'} to approve</span>` : ''),
       c: 'var(--amber)',
-      cls: al ? 'warn' : '',
+      cls: al.length ? 'warn' : '',
     },
   ];
-  $('kpis').innerHTML = cards
-    .map(
-      (k) =>
-        `<div class="kpi ${k.cls || ''}"><div class="kpi-label">${k.l}</div><div class="kpi-val">${k.v}</div><div class="kpi-sub">${k.s}</div>${k.sp ? spark(k.sp, k.c) : ''}</div>`,
-    )
-    .join('');
+  put(
+    'kpis',
+    cards
+      .map(
+        (x) =>
+          `<div class="kpi ${x.cls || ''}"${x.t ? ` title="${esc(x.t)}"` : ''}><div class="kpi-label">${x.l}</div><div class="kpi-val">${x.v}</div><div class="kpi-sub">${x.s}</div>${x.sp ? spark(x.sp, x.c) : ''}</div>`,
+      )
+      .join(''),
+  );
 }
+// Busy GPUs / total, avg and max util: the backend's one definition.
+const gpuSummary = () => D.gpuSummary || null;
 
 function ovModels() {
-  const rows = (D.models || []).slice(0, 6);
-  $('ov-models').innerHTML = rows.length
-    ? rows
-        .map(
-          (m) =>
-            `<tr data-model="${esc(m.name)}" onclick="openModel(this.dataset.model)"><td>${mdot(m)}<span class="m-name">${esc(m.name)}</span></td><td>${tierBadge(m.tier)}</td><td class="num">${num(m.rpm)}</td><td class="num">${ms(m.p95)}</td><td class="num">$${(m.costHr || 0).toFixed(2)}</td></tr>`,
-        )
-        .join('')
-    : '<tr><td colspan=5 class="muted" style="padding:16px">No models deployed</td></tr>';
+  const rows = (D.models || []).slice(0, 8);
+  const mu = srcHasData('litellm-metrics');
+  put('ov-win', esc(win('traffic')));
+  put(
+    'ov-models',
+    rows.length
+      ? rows
+          .map(
+            (m) =>
+              `<tr data-model="${esc(m.name)}" onclick="openModel(this.dataset.model)" tabindex="0" onkeydown="if(event.key==='Enter'){this.click();}"><td>${mdot(m)}<span class="m-name">${esc(m.name)}</span> ${tierBadge(m.tier)}</td><td>${mstatePill(m)}</td><td>${placementHTML(m)}</td><td class="num">${mu ? num(m.rpm) : '—'}</td><td class="num">${usdOr(m.costHr)}</td></tr>`,
+          )
+          .join('')
+      : '<tr><td colspan=5 class="muted" style="padding:16px">No models deployed. Operators deploy one with <code>./platformctl new-model &lt;model&gt; --deploy</code>.</td></tr>',
+  );
 }
 
 function costMini() {
   const c = D.cost || {},
-    bd = (D.models || []).filter((m) => m.tier === 'bedrock').reduce((s, m) => s + (m.costHr || 0), 0);
+    k = costNow();
   const segs = [
-    ['GPU', c.gpuHourly || 0, 'var(--purple)'],
-    ['Bedrock', bd, 'var(--orange)'],
-    ['platform', c.platformHourly || 0, 'var(--accent)'],
+    ['GPU nodes', c.gpuHourly || 0, 'var(--purple)'],
+    ['platform nodes', c.platformHourly || 0, 'var(--accent)'],
+    ['Bedrock', k.bed || 0, 'var(--orange)'],
   ].filter((x) => x[1] > 0);
-  const tot = segs.reduce((s, x) => s + x[1], 0) || 1;
-  $('cost-hr-mini').textContent = '$' + (c.hourly || 0).toFixed(2);
+  const tot = segs.reduce((a, x) => a + x[1], 0) || 1;
+  $('cost-hr-mini').textContent = usdOr(k.total);
   $('cost-mo-mini').textContent =
-    '~$' + (c.monthly || 0).toLocaleString(undefined, { maximumFractionDigits: 0 }) + '/mo if steady';
-  $('cost-stack').innerHTML = segs
-    .map((x) => `<i style="width:${(x[1] / tot) * 100}%;background:${x[2]}"></i>`)
-    .join('');
-  $('cost-legend').innerHTML = segs
-    .map((x) => `<span><i style="background:${x[2]}"></i>${x[0]} $${x[1].toFixed(2)}</span>`)
-    .join('');
-}
-
-function gpuBars() {
-  const g = D.gpu || [];
-  const note = srcNote('dcgm');
-  if (!srcHasData('dcgm')) {
-    $('gpu-bars').innerHTML = note;
-    return;
-  }
-  if (!g.length) {
-    $('gpu-bars').innerHTML =
-      note + '<div class="muted" style="font-size:12px">No GPU nodes — scales from zero on demand</div>';
-    return;
-  }
-  $('gpu-bars').innerHTML =
-    note +
-    g
-      .map((n) => {
-        const u = n.util && n.util.length ? Math.round(n.util.reduce((a, b) => a + b, 0) / n.util.length) : 0;
-        const mmA = (n.mem || []).filter((x) => x != null);
-        const mm = mmA.length ? Math.round(mmA.reduce((s, x) => s + x, 0) / mmA.length) : null;
-        const c = u === 0 ? 'var(--text-muted)' : u > 85 ? 'var(--amber)' : 'var(--green)';
-        const lbl = n.model ? '· ' + esc(n.model) : '<span class="muted">idle</span>';
-        return `<div style="margin-bottom:9px"><div class="bar-lbl"><span>${esc(n.instance)} ${lbl}</span><span>${u}% util${mm != null ? ' · ' + mm + '% mem' : ''}</span></div><div class="bar"><i style="width:${u || 2}%;background:${c}"></i></div></div>`;
-      })
-      .join('');
+    k.total == null
+      ? 'no price yet'
+      : `nodes ${usdOr(k.nodes)}${k.bed != null ? ' + Bedrock ' + usdOr(k.bed) : ''} · ~$${Math.round(k.total * 730).toLocaleString()}/mo if steady`;
+  put('cost-stack', segs.map((x) => `<i style="width:${(x[1] / tot) * 100}%;background:${x[2]}"></i>`).join(''));
+  put('cost-legend', segs.map((x) => `<span><i style="background:${x[2]}"></i>${x[0]} $${x[1].toFixed(2)}</span>`).join(''));
 }
 
 function alertOpen(kind, arg) {
@@ -1069,187 +1235,250 @@ function alertRow(a) {
   return `<div class="alert${a.sev === 'crit' ? ' crit' : ''}${act ? ' clickable' : ''}"${act ? ` data-kind="${esc(a.open[0])}" data-arg="${esc(a.open[1])}" onclick="alertOpen(this.dataset.kind,this.dataset.arg)" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}"` : ''}><span class="ai">${esc(a.icon)}</span><div><div class="at">${esc(a.t)}</div><div class="ad">${esc(a.d)}</div></div></div>`;
 }
 function ovHealth() {
-  const al = alertList();
-  $('ov-health').innerHTML = al.length
-    ? al.slice(0, 4).map(alertRow).join('')
-    : '<div class="muted" style="font-size:12px;padding:8px 0">✓ All models and apps healthy</div>';
+  const al = alerts(),
+    st = (D.states || []).length;
+  const more = st
+    ? `<div class="muted" style="font-size:11.5px;padding-top:8px"><a href="#health" style="color:var(--accent)" onclick="event.preventDefault();go('health')">${st} state${st === 1 ? '' : 's'} in progress →</a></div>`
+    : '';
+  put(
+    'ov-health',
+    (al.length
+      ? al.slice(0, 4).map(alertRow).join('')
+      : '<div class="muted" style="font-size:12px;padding:8px 0">✓ Nothing needs attention</div>') + more,
+  );
 }
+// Activity: the backend's feed (Kubernetes events and state transitions, kept
+// 24 h, times in UTC).
+const utc = (t) => new Date(t * 1000).toISOString().slice(11, 19);
+const localT = (t) => new Date(t * 1000).toLocaleString('en-GB', { hour12: false });
 function ovFeed() {
-  $('ov-feed').innerHTML = activity
-    .map((f) => `<div class="fr"><span class="ft">${esc(f[0])}</span><span>${esc(f[1])}</span></div>`)
-    .join('');
+  const feed = D.activity || [];
+  put('ov-feed-sub', 'last 24 h · UTC');
+  put(
+    'ov-feed',
+    feed.length
+      ? feed
+          .slice(0, 30)
+          .map(
+            (f) =>
+              `<div class="fr"><span class="ft" title="UTC · local ${esc(localT(f.ts))}">${esc(isNum(f.ts) ? utc(f.ts) : '—')}</span><span class="fk">${esc(f.kind || '')}</span><span>${esc(f.message)}</span></div>`,
+          )
+          .join('')
+      : '<div class="muted">Nothing happened in the last 24 h</div>',
+  );
 }
 
+// Tier tabs: every serving tier, so the tiers stay visible; a tier with no model is dimmed.
 function modelTabs() {
   const m = D.models || [];
-  $('model-tabs').innerHTML = MTABS.map((t) => {
-    const n = t[0] === 'all' ? m.length : m.filter((x) => x.tier === t[0]).length;
-    return `<div class="tab ${t[0] === mtab ? 'active' : ''}" data-tab="${esc(t[0])}" onclick="setTab(this.dataset.tab)">${esc(t[1])}<span class="cnt">${n}</span></div>`;
-  }).join('');
+  const n = (t) => (t === 'all' ? m.length : m.filter((x) => x.tier === t).length);
+  put(
+    'model-tabs',
+    MTABS.map(
+        (t) =>
+          `<div class="tab ${t[0] === mtab ? 'active' : ''}${t[0] !== 'all' && !n(t[0]) ? ' empty' : ''}" data-tab="${esc(t[0])}" role="button" tabindex="0" aria-pressed="${t[0] === mtab}" onclick="setTab(this.dataset.tab)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">${esc(t[1])}<span class="cnt">${n(t[0])}</span></div>`,
+      )
+      .join(''),
+  );
 }
 function setTab(t) {
   mtab = t;
   modelTabs();
   modelsBody();
 }
+// "—" for unknown; the error rate also without traffic (0 requests have no rate).
+const noTraffic = (m) => !(m.rpm > 0);
+const errTxt = (m) => (noTraffic(m) || !isNum(m.errPct) ? '—' : m.errPct + '%');
+const nowSub = (v, unit) => (isNum(v) ? `<span class="sub" title="${esc(winWords('now'))}">now ${num(v)}${unit || ''}</span>` : '');
+function ttftTxt(m) {
+  if (!isNum(m.ttftP50) && !isNum(m.ttftP95)) return '—';
+  return `${isNum(m.ttftP50) ? m.ttftP50 : '—'} / ${isNum(m.ttftP95) ? m.ttftP95 : '—'}ms${srcTag(m)}`;
+}
 function modelsBody() {
   const rows = (D.models || []).filter((m) => mtab === 'all' || m.tier === mtab);
   const mu = srcHasData('litellm-metrics');
   const note = srcNote('litellm-metrics');
-  $('models-body').innerHTML =
+  const w = (k) => `<span class="win" title="${esc(winWords(k))}">${esc(win(k))}</span>`;
+  put(
+    'models-head',
+    `<tr><th>Model</th><th class="c-tier">Tier</th><th>State</th><th>Placement</th><th class="num">req/min${w('traffic')}</th><th class="num" title="time to first token: vLLM's own histogram for self-hosted models, LiteLLM's for Bedrock">first token p50 / p95${w('latency')}</th><th class="num" title="generated tokens per second">out tok/s${w('traffic')}</th><th class="num">err${w('traffic')}</th><th class="num">$/hr</th><th class="c-act">Actions</th></tr>`,
+  );
+  put(
+    'models-body',
     (note ? `<tr><td colspan=10 style="padding:8px 16px 0">${note}</td></tr>` : '') +
-    (rows.length
-      ? rows
-          .map(
-            (m) =>
-              `<tr data-model="${esc(m.name)}" onclick="openModel(this.dataset.model)"><td><div class="m-name">${esc(m.name)}</div><div class="m-id">${esc(m.model)}</div></td><td>${tierBadge(m.tier)}</td><td>${mpill(m)}${scaleBadge(m)}</td><td class="num">${esc(m.gpu)}</td><td class="num">${mu ? num(m.rpm) : '—'}</td><td class="num">${mu ? (m.p50 == null ? '—' : m.p50 + ' / ' + m.p95 + 'ms') : '—'}</td><td class="num">${mu ? num(m.tps) : '—'}</td><td class="num">${mu && m.errPct != null ? m.errPct + '%' : '—'}</td><td class="num">$${(m.costHr || 0).toFixed(2)}</td><td><div class="act"><button title="Copy a ready-to-run curl for this model" onclick="event.stopPropagation();copyCurl(this.closest('tr').dataset.model,event)">⧉ curl</button><button title="Langfuse" onclick="event.stopPropagation();openLink('langfuse')">📊</button><button title="WebUI" onclick="event.stopPropagation();openLink('webui')">💬</button></div></td></tr>`,
-          )
-          .join('')
-      : '<tr><td colspan=10 class="muted" style="padding:20px">No models in this tier</td></tr>');
+      (rows.length
+        ? rows
+            .map(
+              (m) =>
+                `<tr data-model="${esc(m.name)}" onclick="openModel(this.dataset.model)" tabindex="0" onkeydown="if(event.key==='Enter'){this.click();}"><td><div class="m-name">${esc(m.name)}</div><div class="m-id">${esc(m.model)}</div><div class="tier-inline">${tierBadge(m.tier)}</div></td><td class="c-tier">${tierBadge(m.tier)}</td><td>${mstatePill(m)}${scaleBadge(m)}${groupProgress(m)}</td><td>${placementHTML(m)}</td>` +
+                `<td class="num">${mu ? num(m.rpm) + nowSub(m.rpmNow) : '—'}</td><td class="num">${mu ? ttftTxt(m) : '—'}</td><td class="num">${mu ? num(m.tps) + nowSub(m.tpsNow) : '—'}</td><td class="num">${mu ? errTxt(m) : '—'}</td><td class="num">${usdOr(m.costHr)}</td>` +
+                `<td class="c-act"><div class="act"><button title="Copy a ready-to-run curl for this model" onclick="event.stopPropagation();copyCurl(this.closest('tr').dataset.model,event)">⧉ curl</button><button title="Langfuse" aria-label="Langfuse" onclick="event.stopPropagation();openLink('langfuse')">📊</button><button title="WebUI" aria-label="Open WebUI" onclick="event.stopPropagation();openLink('webui')">💬</button></div></td></tr>`,
+            )
+            .join('')
+        : `<tr><td colspan=10 class="muted" style="padding:20px">${(D.models || []).length ? 'No ' + esc((TIERS[mtab] || ['this tier'])[0]) + ' models. ' + (mtab === 'llm-d' ? 'Deploy one with <code>./platformctl new-model &lt;model&gt; --tier llm-d --deploy</code> (scale to zero: <code>--min-replicas 0</code>).' : '') : 'No models deployed. Operators deploy one with <code>./platformctl new-model &lt;model&gt; --deploy</code>.'}</td></tr>`),
+  );
 }
 
 function teamsView() {
   const t = D.teams || [];
   const note = srcNote('litellm-api');
   if (!srcHasData('litellm-api')) {
-    $('teams-grid').innerHTML = note;
+    put('teams-grid', note);
     return;
   }
-  $('teams-grid').innerHTML =
+  put(
+    'teams-grid',
     (note ? `<div style="grid-column:1/-1">${note}</div>` : '') +
-    (t.length
-      ? t
-          .map((x) => {
-            const pct = x.limit ? Math.min(100, Math.round((x.budget / x.limit) * 100)) : 0;
-            const c = pct > 80 ? 'var(--amber)' : 'var(--green)';
-            const bl = x.limit
-              ? `$${x.budget.toFixed(2)} / $${x.limit.toFixed(0)} · ${pct}%`
-              : `$${x.budget.toFixed(2)} · no cap`;
-            return `<div class="card" style="cursor:pointer" data-team="${esc(x.name)}" onclick="openTeam(this.dataset.team)"><div class="card-h"><h3>${esc(x.name)}</h3><span class="m-id">${x.failed ? num(x.failed) + ' failed today' : ''}</span></div><div class="bar-lbl"><span>budget</span><span>${bl}</span></div><div class="bar"><i style="width:${x.limit ? pct : 4}%;background:${c}"></i></div><div class="mini-kpi"><div class="mk"><div class="mkv">${num(x.reqsToday)}</div><div class="mkl">req today</div></div><div class="mk"><div class="mkv">$${(x.spendToday || 0).toFixed(2)}</div><div class="mkl">spend today</div></div><div class="mk"><div class="mkv">${num(x.keys || 0)}</div><div class="mkl">API keys</div></div></div></div>`;
-          })
-          .join('')
-      : '<div class="muted">No teams onboarded yet (create an AITeam)</div>');
+      (t.length
+        ? t
+            .map((x) => {
+              const pct = x.limit ? Math.min(100, Math.round((x.budget / x.limit) * 100)) : 0;
+              const c = pct > 80 ? 'var(--amber)' : 'var(--green)';
+              const bl = x.limit
+                ? `$${x.budget.toFixed(2)} / $${x.limit.toFixed(0)} · ${pct}%`
+                : `$${x.budget.toFixed(2)} · no cap`;
+              return `<div class="card" style="cursor:pointer" data-team="${esc(x.name)}" onclick="openTeam(this.dataset.team)" tabindex="0" role="button" onkeydown="if(event.key==='Enter'){this.click();}"><div class="card-h"><h3>${esc(x.name)}</h3><span class="m-id">${x.failed ? num(x.failed) + ' failed today' : ''}</span></div><div class="bar-lbl"><span>budget</span><span>${bl}</span></div><div class="bar"><i style="width:${x.limit ? pct : 4}%;background:${c}"></i></div><div class="mini-kpi"><div class="mk"><div class="mkv">${num(x.reqsToday)}</div><div class="mkl">req today</div></div><div class="mk"><div class="mkv">$${(x.spendToday || 0).toFixed(2)}</div><div class="mkl">spend today</div></div><div class="mk"><div class="mkv">${num(x.keys || 0)}</div><div class="mkl">API keys</div></div></div></div>`;
+            })
+            .join('')
+        : '<div class="card" style="grid-column:1/-1"><div style="font-weight:700;margin-bottom:6px">No teams onboarded yet</div><div class="muted" style="font-size:12.5px;line-height:1.6">Operators onboard a team with <code>./platformctl onboard-team &lt;name&gt; --models &lt;model,...&gt;</code>. The team gets its namespace, a budget, rate limits and a LiteLLM key scoped to those models.</div></div>'),
+  );
 }
 
 function costViews() {
   const c = D.cost || {},
-    ce = D.costExt || {};
+    ce = D.costExt || {},
+    k = costNow();
   const src = c.priceSource === 'aws-price-list' ? 'live AWS pricing' : 'on-demand estimate';
-  const cs = $('cost-sub');
-  if (cs)
-    cs.textContent =
-      (c.region ? c.region + ' ' : '') +
-      src +
-      ' · spot ≈0.35× · GPU is the driver' +
-      (c.unpriced ? ' · ' + c.unpriced + ' node(s) unpriced' : '');
+  const estimated = (D.nodes || []).filter((n) => n.priceBasis === 'spot-estimate').length;
   const pn = srcNote('pricing'),
     an = srcNote('litellm-api'),
     mn = srcNote('litellm-metrics'),
     apiOk = srcHasData('litellm-api');
-  const cs2 = $('cost-sub');
-  if (cs2 && pn) cs2.innerHTML = esc(cs2.textContent) + pn;
-  $('cost-kpis').innerHTML = [
-    {
-      l: 'Now',
-      v: '$' + (c.hourly || 0).toFixed(2) + '<span style="font-size:12px">/hr</span>',
-      s: `GPU $${(c.gpuHourly || 0).toFixed(2)} · platform $${(c.platformHourly || 0).toFixed(2)}`,
-      cls: 'good',
-    },
-    { l: 'Monthly (24×7)', v: '$' + Math.round(c.monthly || 0).toLocaleString(), s: 'projected' },
-    {
-      l: 'Bedrock (tokens)',
-      v:
-        '$' +
-        (D.models || [])
-          .filter((m) => m.tier === 'bedrock')
-          .reduce((s, m) => s + (m.costHr || 0), 0)
-          .toFixed(2) +
-        '<span style="font-size:12px">/hr</span>',
-      s: 'pay-per-token, no GPU',
-    },
-    {
-      l: 'Spend today',
-      v: '$' + (ce.byTeam || []).reduce((s, x) => s + x[1], 0).toFixed(2),
-      s: 'across teams (LiteLLM)',
-    },
-  ]
-    .map(
-      (k) =>
-        `<div class="kpi ${k.cls || ''}"><div class="kpi-label">${k.l}</div><div class="kpi-val">${k.v}</div><div class="kpi-sub">${k.s}</div></div>`,
-    )
-    .join('');
+  put(
+    'cost-sub',
+    esc(
+      (c.region ? c.region + ' ' : '') +
+        src +
+        ' · Spot nodes at their Spot price' +
+        (estimated ? ' (' + estimated + ' estimated)' : '') +
+        ' · nodes and Bedrock; excludes the EKS control plane, NAT, load balancers and EBS' +
+        (c.unpriced ? ' · ' + c.unpriced + ' node(s) unpriced' : ''),
+    ) + pn,
+  );
+  put(
+    'cost-kpis',
+    [
+      {
+        l: 'Now',
+        v: usdOr(k.total) + '<span style="font-size:12px">/hr</span>',
+        s: `nodes ${usdOr(k.nodes)} (GPU ${usdOr(c.gpuHourly)} · platform ${usdOr(c.platformHourly)})${k.bed != null ? ` + Bedrock $${k.bed.toFixed(2)}` : ''}`,
+        cls: 'good',
+      },
+      {
+        l: 'Monthly (24×7)',
+        v: k.total == null ? '—' : '$' + Math.round(k.total * 730).toLocaleString(),
+        s: 'projected at the current rate, nodes + Bedrock',
+      },
+      {
+        l: 'Bedrock (tokens)',
+        v: usdOr(k.bed) + '<span style="font-size:12px">/hr</span>',
+        s: 'pay-per-token, no GPU',
+      },
+      {
+        l: 'LiteLLM spend today',
+        v: apiOk ? '$' + (ce.byTeam || []).reduce((a, x) => a + x[1], 0).toFixed(2) : '—',
+        s: 'across teams · self-hosted models cost $0 in LiteLLM',
+      },
+    ]
+      .map(
+        (x) =>
+          `<div class="kpi ${x.cls || ''}"><div class="kpi-label">${x.l}</div><div class="kpi-val">${x.v}</div><div class="kpi-sub">${x.s}</div></div>`,
+      )
+      .join(''),
+  );
   const bm = ce.byModel || [];
   const mx = Math.max(1, ...bm.map((x) => x[1]));
-  $('cost-by-model').innerHTML = bm.length
-    ? bm
-        .map(
-          (x) =>
-            `<div style="margin-bottom:10px"><div class="bar-lbl"><span>${tierBadge(x[2])} ${esc(x[0])}</span><span>$${x[1].toFixed(2)}/hr</span></div><div class="bar"><i style="width:${(x[1] / mx) * 100}%;background:var(--purple)"></i></div></div>`,
-        )
-        .join('')
-    : '<div class="muted">No GPU-backed models running</div>';
+  put(
+    'cost-by-model',
+    bm.length
+      ? bm
+          .map(
+            (x) =>
+              `<div style="margin-bottom:10px"><div class="bar-lbl"><span>${tierBadge(x[2])} ${esc(x[0])}</span><span>$${x[1].toFixed(2)}/hr</span></div><div class="bar"><i style="width:${(x[1] / mx) * 100}%;background:var(--purple)"></i></div></div>`,
+          )
+          .join('')
+      : '<div class="muted">No GPU-backed models running</div>',
+  );
   const bt = ce.byTeam || [];
   const mt = Math.max(1, ...bt.map((x) => x[1]));
-  $('cost-by-team').innerHTML = !apiOk
-    ? an
-    : an +
-      (bt.length
-        ? bt
-            .map(
-              (x) =>
-                `<div style="margin-bottom:10px"><div class="bar-lbl"><span>${esc(x[0])}</span><span>$${x[1].toFixed(2)}</span></div><div class="bar"><i style="width:${(x[1] / mt) * 100}%;background:var(--accent)"></i></div></div>`,
-            )
-            .join('')
-        : '<div class="muted">No team spend today</div>');
-  const tr = ce.trend || [];
-  $('cost-trend').innerHTML = !apiOk
-    ? an
-    : an +
-      (tr.length > 1
-        ? spark(
-            tr.map((x) => x[1]),
-            'var(--green)',
-            360,
-            60,
-          ) +
-          `<div class="muted" style="font-size:11px;margin-top:6px">last ${tr.length} days · spend/day</div>`
-        : '<div class="muted">trend builds as usage accrues</div>');
-  const be = ce.byEfficiency || [];
-  const cbe = $('cost-by-efficiency');
-  if (cbe) {
-    const mxe = Math.max(1, ...be.map((x) => x[1] || 0));
-    cbe.innerHTML =
-      mn +
-      (be.length
-        ? be
-            .map((x) => {
-              const v = x[1] || 0;
-              const idle = v === 0;
-              const w = idle ? 100 : Math.max(4, (v / mxe) * 100);
-              const col = idle ? 'var(--orange)' : 'var(--green)';
-              const lbl = idle ? 'idle · billing' : num(Math.round(v)) + ' tok/$';
-              return `<div style="margin-bottom:10px"><div class="bar-lbl"><span>${tierBadge(x[2])} ${esc(x[0])}</span><span>${lbl}</span></div><div class="bar"><i style="width:${w}%;background:${col}"></i></div></div>`;
-            })
-            .join('')
-        : '<div class="muted">No served models with a cost basis yet</div>');
-  }
-  const bu = ce.byUser || [];
-  const cbu = $('cost-by-user');
-  if (cbu) {
-    // Totals per user from LiteLLM (end user = the e-mail Open WebUI forwards).
-    const mu = Math.max(1e-9, ...bu.map((x) => x.spend || 0));
-    cbu.innerHTML = !apiOk
+  put(
+    'cost-by-team',
+    !apiOk
       ? an
       : an +
-        (bu.length
-          ? bu
-              .map(
-                (u) =>
-                  `<div style="margin-bottom:10px"><div class="bar-lbl"><span>${esc(u.user)}</span><span>$${(u.spend || 0).toFixed(4)} · ${esc((u.requests || 0).toLocaleString())} req · ${esc((u.tokens || 0).toLocaleString())} tok</span></div><div class="bar"><i style="width:${Math.max(2, ((u.spend || 0) / mu) * 100)}%;background:var(--accent)"></i></div></div>`,
-              )
-              .join('')
-          : '<div class="muted">No per-user usage yet — interactive Open WebUI users appear here</div>');
-  }
+          (bt.length
+            ? bt
+                .map(
+                  (x) =>
+                    `<div style="margin-bottom:10px"><div class="bar-lbl"><span>${esc(x[0])}</span><span>$${x[1].toFixed(2)}</span></div><div class="bar"><i style="width:${(x[1] / mt) * 100}%;background:var(--accent)"></i></div></div>`,
+                )
+                .join('')
+            : '<div class="muted">No team spend today</div>'),
+  );
+  const tr = ce.trend || [];
+  put(
+    'cost-trend',
+    !apiOk
+      ? an
+      : an +
+          (tr.length > 1
+            ? spark(
+                tr.map((x) => x[1]),
+                'var(--green)',
+                360,
+                60,
+              ) + `<div class="muted" style="font-size:11px;margin-top:6px">last ${tr.length} days · LiteLLM spend/day</div>`
+            : '<div class="muted">trend builds as usage accrues</div>'),
+  );
+  // Tokens per dollar only for models that serve and have traffic; the rest are named, not drawn.
+  const byName = {};
+  (D.models || []).forEach((m) => (byName[m.name] = m));
+  const be = (ce.byEfficiency || []).filter((x) => !byName[x[0]] || mServing(byName[x[0]]));
+  const drawn = be.filter((x) => (x[1] || 0) > 0),
+    idle = be.filter((x) => !((x[1] || 0) > 0));
+  const mxe = Math.max(1, ...drawn.map((x) => x[1]));
+  put(
+    'cost-by-efficiency',
+    mn +
+      (drawn.length
+        ? drawn
+            .map(
+              (x) =>
+                `<div style="margin-bottom:10px"><div class="bar-lbl"><span>${tierBadge(x[2])} ${esc(x[0])}</span><span>${num(Math.round(x[1]))} tok/$</span></div><div class="bar"><i style="width:${Math.max(4, (x[1] / mxe) * 100)}%;background:var(--green)"></i></div></div>`,
+            )
+            .join('')
+        : '<div class="muted">No serving model with traffic yet</div>') +
+      (idle.length
+        ? `<div class="muted" style="font-size:11px;margin-top:4px">No traffic (still billed): ${idle.map((x) => esc(x[0])).join(', ')}</div>`
+        : ''),
+  );
+  const bu = ce.byUser || [];
+  // Totals per user from LiteLLM (end user = the e-mail Open WebUI forwards).
+  const mu = Math.max(1e-9, ...bu.map((x) => x.spend || 0));
+  put(
+    'cost-by-user',
+    !apiOk
+      ? an
+      : an +
+          (bu.length
+            ? bu
+                .map(
+                  (u) =>
+                    `<div style="margin-bottom:10px"><div class="bar-lbl"><span>${esc(u.user)}</span><span>$${(u.spend || 0).toFixed(4)} · ${esc((u.requests || 0).toLocaleString())} req · ${esc((u.tokens || 0).toLocaleString())} tok</span></div><div class="bar"><i style="width:${Math.max(2, ((u.spend || 0) / mu) * 100)}%;background:var(--accent)"></i></div></div>`,
+                )
+                .join('')
+            : '<div class="muted">No per-user usage yet — interactive Open WebUI users appear here</div>'),
+  );
 }
 
 const POOLMAP = {
@@ -1257,6 +1486,7 @@ const POOLMAP = {
   'gpu-shared': 'GPU · time-sliced',
   'gpu-prefill': 'GPU · split serving, prefill',
   'gpu-decode': 'GPU · split serving, decode',
+  'gpu-large': 'GPU · large models (p5, p6), local NVMe',
   'default': 'platform services',
   '__mng__': 'critical addons',
 };
@@ -1265,15 +1495,31 @@ const POOLMAP = {
 // `nodePools` and `nodeClaims` (read from S: they are not part of /data.json).
 // ---------------------------------------------------------------------------
 const INFRA = { memWarn: 80, memBad: 92, cpuWarn: 85, stuckMin: 5, pendingMin: 2, expandUpTo: 4 };
-const POOL_ORDER = ['gpu-shared', 'gpu-inference', 'gpu-prefill', 'gpu-decode', 'default', '__mng__'];
-const infraUi = { free: false, allOpen: null, toggled: new Set(), sort: 'pool', dir: 1 };
+const POOL_ORDER = ['gpu-shared', 'gpu-inference', 'gpu-large', 'gpu-prefill', 'gpu-decode', 'default', '__mng__'];
+const infraUi = { free: false, sort: 'pool', dir: 1 };
 const poolName = (p) => (p === '__mng__' ? 'managed node group' : p);
 const poolRank = (p) => (POOL_ORDER.indexOf(p) + 99) % 99;
 const minsSince = (iso) => {
   const t = new Date(iso).getTime();
   return isNaN(t) ? 0 : Math.max(0, (Date.now() - t) / 60000);
 };
-const usd = (v) => '$' + (Number(v) || 0).toFixed(2);
+const usd = (v) => (isNum(v) ? '$' + v.toFixed(2) : '—');   // unknown is a dash, never $0.00
+// A node's $/hr; a Spot node without its zone's Spot price is an estimate, and says so.
+const nodeUsd = (n) =>
+  n.priceBasis === 'spot-estimate'
+    ? `<span title="estimate: no Spot price for this zone yet, a share of the On-Demand price">~${usd(n.hourly)}</span>`
+    : n.priceBasis === 'none'
+      ? '<span class="muted" title="no price for this instance type in this region">no price</span>'
+      : usd(n.hourly);
+// A multi-node model's pod: the leader (vLLM's API server) or worker N of its group.
+const groupRole = (g) => (g.worker === 0 ? 'leader' : 'worker ' + g.worker);
+// What a GPU node shows for a pod: its model, and its place in the group.
+const podLabel = (p) => (p.model || p.name) + (p.model && p.group ? ' · ' + groupRole(p.group) : '');
+// Orders a model's group nodes together, leader first.
+const groupKey = (n) => {
+  const p = n.gpuPods.find((x) => x.group);
+  return p ? `${p.model}/${String(p.group.index).padStart(3, '0')}/${String(p.group.worker).padStart(3, '0')}` : '';
+};
 // EKS node groups say ON_DEMAND, Karpenter says on-demand.
 const capName = (c) => String(c || '').toLowerCase().replace('_', '-');
 const pctOf = (a, b) => (b ? Math.round((100 * (a || 0)) / b) : 0);
@@ -1281,9 +1527,17 @@ const pctOf = (a, b) => (b ? Math.round((100 * (a || 0)) / b) : 0);
 // the stream's updates.
 function put(id, html) {
   const el = $(id);
-  if (el._last === html) return;
+  if (!el || el._last === html) return;
   el._last = html;
   el.innerHTML = html;
+}
+// put(), and <details data-k> the user opened stay open across the rewrite.
+function putKeep(id, html) {
+  const el = $(id);
+  if (!el || el._last === html) return;
+  const open = Array.from(el.querySelectorAll('details[open][data-k]')).map((d) => d.dataset.k);
+  put(id, html);
+  if (open.length) el.querySelectorAll('details[data-k]').forEach((d) => open.includes(d.dataset.k) && (d.open = true));
 }
 function ubar(value, reserved, warnAt, badAt) {
   const col = value >= (badAt || 101) ? 'var(--red)' : value >= (warnAt || 101) ? 'var(--amber)' : 'var(--accent)';
@@ -1294,15 +1548,17 @@ function infraModel() {
   const pools = S.nodePools || [],
     claims = S.nodeClaims || [];
   const gpuPools = new Set(pools.filter((p) => p.isGpu).map((p) => p.name));
-  const names = [...new Set([...(D.endpoints || []), ...(D.models || [])].map((m) => m.name))].sort(
-    (a, b) => b.length - a.length,
-  );
-  const modelOf = (pod) => names.find((n) => pod.startsWith(n + '-')) || null;
+  // Pod ownership: the backend's exact `model` of each pod.
+  const owner = {};
+  (D.pods || []).forEach((p) => (owner[p.name] = p.model));
+  const modelOf = (pod) => owner[pod] || null;
   const rpm = {},
-    state = {};
+    state = {},
+    byModel = {};
   (D.models || []).forEach((m) => {
     rpm[m.name] = m.rpm;
-    state[m.name] = m.status;
+    state[m.name] = m.state;
+    byModel[m.name] = m;
   });
   const byNode = {};
   (D.pods || []).forEach((p) => (byNode[p.node] = byNode[p.node] || []).push(p));
@@ -1322,17 +1578,47 @@ function infraModel() {
       memPct: pctOf(n.memUsedMi, n.memAllocMi),
       cpuReq: pctOf(pods.reduce((a, p) => a + (p.cpuReqM || 0), 0), n.cpuAllocM),
       memReq: pctOf(pods.reduce((a, p) => a + (p.memReqMi || 0), 0), n.memAllocMi),
-      stats: (D.gpu || []).find((g) => g.node === host),
+      groupId: n.group || ((gpuPods.find((p) => p.group && p.model) || {}).model || null),
+      roleWord:
+        n.role === 'leader'
+          ? 'leader'
+          : n.role === 'worker'
+            ? 'worker ' + (((gpuPods.find((p) => p.group) || {}).group || {}).worker || 1)
+            : (gpuPods.find((p) => p.group) && groupRole(gpuPods.find((p) => p.group).group)) || null,
       hay: [n.name, n.instance, poolName(n.pool), n.zone, capName(n.capacity), n.gpuProduct]
-        .concat(gpuPods.map((p) => p.model || p.name))
+        .concat(gpuPods.map(podLabel))
         .join(' ')
         .toLowerCase(),
     });
   });
-  return { nodes, pools, claims, rpm, state, modelOf };
+  return { nodes, pools, claims, rpm, state, byModel, modelOf };
 }
+// Needs attention: the shared classifier's `attention`, the states that
+// concern capacity and nodes, and Karpenter's node claims (on their way,
+// stuck, being replaced).
 function infraIssues(m) {
   const out = [];
+  // A node that is still starting is NotReady for a minute or two; its claim
+  // below already says "on its way".
+  const arriving = new Set(m.claims.filter((c) => !c.ready && !c.deleting && c.node).map((c) => c.node));
+  for (const a of D.attention || [])
+    out.push({
+      lvl: a.sev === 'crit' ? 'crit' : 'warn',
+      what: esc(a.message || a.kind),
+      why: esc([a.detail, isNum(a.since) ? 'for ' + dur(nowS() - a.since) : ''].filter(Boolean).join(' · ')),
+    });
+  const joiningByClaim = (st) => st.kind === 'node-joining' && arriving.has(String(st.obj || '').replace(/^node\//, ''));
+  for (const st of D.states || [])
+    if (['waiting-for-capacity', 'node-joining', 'model-waking'].includes(st.kind) && !joiningByClaim(st))
+      out.push({
+        lvl: 'info',
+        what: `${esc(st.model || stateObjName(st))}: ${esc(stateWord(st))} ${esc(stateTiming(st))}`,
+        why: esc(st.message || ''),
+        todo:
+          st.kind === 'waiting-for-capacity'
+            ? 'Nothing to do yet: Karpenter tries other instance types and zones. It becomes a warning after 10 minutes without a launch.'
+            : '',
+      });
   for (const c of m.claims) {
     if (c.ready || c.deleting) continue;
     const type = c.instance ? `<span class="m-id">${esc(c.instance)}</span>` : 'a node';
@@ -1357,13 +1643,6 @@ function infraIssues(m) {
       });
     }
   }
-  for (const e of D.provisioning || [])
-    out.push({
-      lvl: 'warn',
-      what: `The cloud had no capacity for a node${e.obj ? ' (' + esc(e.obj) + ')' : ''}`,
-      why: `${esc(e.message)}${e.ts ? ' · ' + relTime(e.ts) + ' ago' : ''}${e.count > 1 ? ' · ' + num(e.count) + ' times' : ''}`,
-      todo: 'Nothing to do yet: Karpenter tries other instance types and zones. If it stays, the pool allows too few instance types.',
-    });
   for (const c of m.claims)
     if (c.ready && c.drifted && !c.deleting)
       out.push({
@@ -1371,49 +1650,6 @@ function infraIssues(m) {
         what: `${esc(c.pool)}: <span class="m-id">${esc((c.node || c.name).split('.')[0])}</span> will be replaced`,
         why: "Its pool's settings changed since it started. Karpenter starts a replacement first, then drains it.",
       });
-  // A node that is still starting is NotReady for a minute or two; its claim
-  // above already says "on its way".
-  const arriving = new Set(m.claims.filter((c) => !c.ready && !c.deleting && c.node).map((c) => c.node));
-  for (const a of D.nodeAlerts || []) {
-    if (a.issue === 'NotReady' && arriving.has(a.node)) continue;
-    out.push({
-      lvl: a.sev === 'crit' ? 'crit' : 'warn',
-      what: `<span class="m-id">${esc(String(a.node).split('.')[0])}</span>: ${esc(a.issue)}`,
-      why: 'Reported by the node itself.',
-    });
-  }
-  for (const n of m.nodes) {
-    if (n.memPct >= INFRA.memWarn)
-      out.push({
-        lvl: n.memPct >= INFRA.memBad ? 'crit' : 'warn',
-        what: `<span class="m-id">${esc(n.host)}</span> is at ${n.memPct}% memory`,
-        why: `${esc(n.instance)} in ${esc(poolName(n.pool))} · ${n.pods.length} pods · ${n.memReq}% reserved`,
-        todo: 'The next pod placed here may not fit. Karpenter adds a node when a pod cannot be scheduled, not when a node is nearly full.',
-      });
-    else if (n.cpuPct >= INFRA.cpuWarn)
-      out.push({
-        lvl: 'warn',
-        what: `<span class="m-id">${esc(n.host)}</span> is at ${n.cpuPct}% CPU`,
-        why: `${esc(n.instance)} in ${esc(poolName(n.pool))} · ${n.pods.length} pods`,
-      });
-  }
-  for (const p of D.pods || [])
-    if (p.phase === 'Pending' && !p.node && minsSince(p.created) >= INFRA.pendingMin) {
-      // The pod of a model waking from zero waits for the GPU node Karpenter adds.
-      const model = m.modelOf(p.name);
-      if (m.state[model] === 'waking')
-        out.push({
-          lvl: 'info',
-          what: `${esc(model)} is waking from zero`,
-          why: `<span class="m-id">${esc(p.name)}</span> waits for a GPU node · ${relTime(p.created)} so far`,
-        });
-      else
-        out.push({
-          lvl: 'warn',
-          what: `<span class="m-id">${esc(p.name)}</span> has waited ${relTime(p.created)} for a node`,
-          why: `namespace ${esc(p.namespace)}${p.gpu ? ' · needs a GPU' : ''}`,
-        });
-    }
   const rank = { crit: 0, warn: 1, info: 2 };
   return out.sort((a, b) => rank[a.lvl] - rank[b.lvl]);
 }
@@ -1437,52 +1673,120 @@ function infraAttn(m) {
     )
     .join('');
 }
-function infraSlots(n, m) {
-  if (!n.gpu) return '<div class="gs none">no GPU reported by this node</div>';
-  const share = (n.hourly || 0) / n.gpu;
-  const used = n.gpuPods.map((p) => {
-    const rate = m.rpm[p.model];
-    const load =
-      m.state[p.model] === 'waking'
-        ? 'waking from zero'
-        : rate == null
-          ? 'load unknown'
-          : rate > 0
-            ? num(rate) + ' req/min'
-            : 'no requests right now';
-    return (
-      `<div class="gs ${p.model ? 'used' : 'none'}" style="flex:${Math.max(1, p.gpu)}" title="${esc(p.name)}"><b>${esc(p.model || p.name)}</b>` +
-      `<small>${p.model ? load : 'not a platform model'}${p.gpu > 1 ? ' · ' + num(p.gpu) + ' GPUs' : ''} · ${usd(share * p.gpu)}/hr</small></div>`
-    );
-  });
-  return used.concat(Array.from({ length: n.free }, () => '<div class="gs free">free</div>')).join('');
+// Per GPU: the backend's DCGM list (`gpus`; null while the node is not reported).
+const gpuList = (n) => n.gpus || [];
+const gcellCls = (u) => (!isNum(u) ? 'na' : u >= 70 ? 'u3' : u >= 30 ? 'u2' : u > 0 ? 'u1' : '');
+function gpuCells(n) {
+  const list = gpuList(n);
+  const cells = list.length
+    ? list.map((g) => {
+        const mem = isNum(g.memUsedMi) && isNum(g.memTotalMi) ? `${gib(g.memUsedMi)} / ${gib(g.memTotalMi)} GiB` : '—';
+        return `<span class="gcell ${gcellCls(g.util)}" title="GPU ${esc(g.idx)}: util ${pctTxt(g.util)} · memory ${esc(mem)}"></span>`;
+      })
+    : Array.from({ length: Math.min(16, n.pool === 'gpu-shared' ? 1 : n.gpu || 0) }, () => '<span class="gcell na" title="no GPU metrics for this node yet"></span>');
+  return `<span class="gcells">${cells.join('')}</span>`;
 }
-function infraGpuDetail(n, m) {
+function gpuUtilMem(n) {
+  const list = gpuList(n),
+    u = list.map((g) => g.util).filter(isNum);
+  const util = !u.length
+    ? 'util —'
+    : u.length === 1
+      ? `util ${pctTxt(u[0])}`
+      : `util avg ${pctTxt(u.reduce((a, b) => a + b, 0) / u.length)} · max ${pctTxt(Math.max(...u))}`;
+  const used = n.gpuMemUsedMi,
+    tot = n.gpuMemTotalMi;
+  const mem = isNum(tot) && tot ? `mem ${gib(used)} / ${gib(tot)} GiB` : 'mem —';
+  return `${util} · ${mem}`;
+}
+// One GPU node, two lines: identity, price and its models; GPU, CPU, RAM, pods.
+function gpuChips(n, m, inGroup) {
+  const share = n.gpu && isNum(n.hourly) ? n.hourly / n.gpu : null;
+  const chips = n.gpuPods.map((p) => {
+    const mod = p.model ? m.byModel[p.model] : null;
+    const st = p.model ? modelStates(p.model)[0] : null;
+    const rate = m.rpm[p.model];
+    const load = !p.model
+      ? 'not a platform model'
+      : st
+        ? `${stateWord(st)} ${stateTiming(st)}`
+        : m.state[p.model] === 'waking'
+          ? 'waking from zero'
+          : !mServing(mod || {})
+            ? mstateOf(mod || {})[1]
+            : rate == null
+              ? 'load unknown'
+              : rate > 0
+                ? num(Math.round(rate)) + ' req/min'
+                : 'idle';
+    const label = inGroup ? p.model : podLabel(p);
+    return `<span class="mchip t-${esc((mod && mod.tier) || 'none')}" title="${esc(p.name)}"><b>${esc(label)}</b>${mod && TIERS[mod.tier] ? ' · ' + esc(TIERS[mod.tier][0]) : ''} · ${esc(load)}${p.gpu > 1 ? ' · ' + num(p.gpu) + ' GPUs' : ''} · ${usd(share == null ? null : share * p.gpu)}/hr</span>`;
+  });
+  const unit = n.pool === 'gpu-shared' ? (n.free === 1 ? 'slice' : 'slices') : n.free === 1 ? 'GPU' : 'GPUs';
+  if (n.free) chips.push(`<span class="mchip free">${n.free} ${unit} free</span>`);
+  return chips.join('');
+}
+function gpuNote(n) {
   const shared = n.pool === 'gpu-shared',
-    unit = shared ? 'slice' : 'GPU',
-    share = n.gpu ? (n.hourly || 0) / n.gpu : 0;
-  const util = n.stats && n.stats.util && n.stats.util.length ? Math.round(Math.max.apply(null, n.stats.util.map((x) => x || 0))) : null;
-  const mems = ((n.stats && n.stats.mem) || []).filter((x) => x != null);
-  const mem = mems.length ? Math.round(Math.max.apply(null, mems)) : null;
-  const unused = n.free ? ` ${usd(share * n.free)}/hr is unused.` : '';
-  const note = !n.gpu
-    ? 'This node belongs to a GPU pool but reports no GPU. See Needs attention.'
-    : n.taken === 0
-      ? 'Nothing is running here. Karpenter removes an empty GPU node after a few minutes.'
-      : n.free && shared
-        ? `<b>${n.free} more small model${n.free === 1 ? ' fits' : 's fit'}</b> here at no extra cost.${unused}`
-        : n.free
-          ? `${n.free} GPU${n.free === 1 ? ' is' : 's are'} unused on this node.${unused}`
-          : 'Full.';
+    share = n.gpu && isNum(n.hourly) ? n.hourly / n.gpu : null;
+  if (!n.gpu) return 'no GPU reported by this node';
+  if (n.ready === false) return '';
+  if (n.taken === 0) return 'Nothing runs here. Karpenter removes an empty GPU node after a few minutes.';
+  if (n.free && shared) return `<b>${n.free} more small model${n.free === 1 ? ' fits' : 's fit'}</b> here at no extra cost.`;
+  if (n.free) return `${usd(share == null ? null : share * n.free)}/hr unused`;
+  return '';
+}
+function nodeReadyTag(n) {
+  const joining = (D.states || []).find((x) => x.kind === 'node-joining' && String(x.obj || '').includes(n.host));
+  if (joining) return `<span class="stag info">joining ${esc(stateTiming(joining))}</span>`;
+  return n.ready === false ? '<span class="stag crit">NotReady</span>' : '';
+}
+function gpuNodeRow(n, m, role) {
+  const cpuTot = isNum(n.vcpu) ? `${n.vcpu} vCPU` : isNum(n.cpuAllocM) ? `${(n.cpuAllocM / 1000).toFixed(1)} vCPU alloc` : '— vCPU';
+  const cpuUsed = isNum(n.cpuUsedM) ? (n.cpuUsedM / 1000).toFixed(1) : '—';
+  const ramTot = isNum(n.memCapMi) ? n.memCapMi : n.memAllocMi;
+  const gMem = isNum(n.gpuMemTotalMi) ? n.gpuMemTotalMi / Math.max(1, gpuList(n).length) : null;
+  const hw = [
+    `<span class="m-id">${esc(n.instance)}</span>`,
+    n.gpuProduct ? esc(gpuShort(n.gpuProduct)) + (isNum(gMem) ? ' ' + Math.round(gMem / 1024) + ' GiB' : '') + (n.gpu > 1 && n.pool !== 'gpu-shared' ? ' ×' + n.gpu : '') : '',
+    `${esc(capWord(n.capacityType || n.capacity))} ${esc(String(n.zone || '').slice(-2))}`,
+    `${nodeUsd(n)}/hr`,
+  ].filter(Boolean);
+  const note = gpuNote(n);
   return (
-    `<div style="display:flex;gap:16px;align-items:stretch;flex-wrap:wrap"><div class="gpuslots big" style="flex:3;min-width:260px">${infraSlots(n, m)}</div>` +
-    `<div style="flex:1;min-width:190px"><div class="bar-lbl"><span>GPU use</span><span>${util == null ? '—' : util + '%'}</span></div><div class="bar"><i style="width:${Math.min(100, util || 0)}%;background:${(util || 0) > 85 ? 'var(--amber)' : 'var(--green)'}"></i></div>` +
-    `<div class="bar-lbl" style="margin-top:9px"><span>GPU memory</span><span>${mem == null ? (shared ? 'not reported for shared GPUs' : '—') : mem + '%'}</span></div><div class="bar"><i style="width:${Math.min(100, mem || 0)}%;background:var(--purple)"></i></div></div></div>` +
-    `<div class="infra-note">${n.gpu ? `${n.taken} of ${n.gpu} ${unit}s in use. ` : ''}${note}</div>`
+    `<div class="gnode${n.ready === false ? ' down' : ''}">` +
+    `<div class="gn-l1"><span class="dot ${n.ready === false || !n.gpu ? 'bad' : 'ok'}"></span><button class="nlink" data-node="${esc(n.name)}" onclick="openNode(this.dataset.node)">${esc(n.host)}</button>${role ? `<span class="gn-role">${esc(role)}</span>` : ''}${nodeReadyTag(n)}<span class="gn-hw">${hw.join(' · ')}</span>${role ? '' : `<span class="gn-chips">${gpuChips(n, m, false)}</span>`}</div>` +
+    `<div class="gn-l2"><span class="gn-gpu">GPU ${gpuCells(n)} ${gpuUtilMem(n)}</span><span>CPU ${cpuUsed} / ${cpuTot}</span><span>RAM ${gib(n.memUsedMi)} / ${gib(ramTot)} GiB</span><span>${n.pods.length} pod${n.pods.length === 1 ? '' : 's'}</span>${note ? `<span class="gn-note">${note}</span>` : ''}</div>` +
+    `</div>`
   );
 }
-const infraDefaultOpen = (total) => (infraUi.allOpen == null ? total <= INFRA.expandUpTo : infraUi.allOpen);
-const infraIsOpen = (name, total) => (infraUi.toggled.has(name) ? !infraDefaultOpen(total) : infraDefaultOpen(total));
+// A multi-node model's nodes: ordinary node rows (node first, leader first,
+// its role as a tag), bracketed together, with one model chip on the right
+// for the whole group (model, tier, layout, network, nodes, $/hr, state).
+function gpuGroupBlock(id, members, m) {
+  const mod = m.byModel[id] || { name: id, tier: 'multi-node' };
+  const g = mod.group || {},
+    ep = (D.endpoints || []).find((e) => e.name === id) || {};
+  const tp = g.tp != null ? g.tp : ep.tp,
+    pp = g.pp != null ? g.pp : ep.pp;
+  const efa = g.efa != null ? g.efa : (g.efaPerNode || ep.efaPerNode || 0) > 0;
+  const cost = isNum(g.costHr) ? g.costHr : null;   // unknown (a node without a price): a dash
+  const order = (n) => (n.roleWord === 'leader' ? -1 : parseInt(String(n.roleWord || '').replace(/\D/g, ''), 10) || 0);
+  const rows = members
+    .slice()
+    .sort((a, b) => order(a) - order(b) || (a.host < b.host ? -1 : 1))
+    .map((n) => gpuNodeRow(n, m, n.roleWord || 'member'))
+    .join('');
+  const layout = pp != null || tp != null ? `PP${pp != null ? pp : '?'} × TP${tp != null ? tp : '?'}` : 'multi-node';
+  const tier = TIERS[mod.tier] ? TIERS[mod.tier][0] : 'multi-node';
+  return (
+    `<div class="ggroup" data-group="${esc(id)}"><div class="gg-rows">${rows}</div>` +
+    `<div class="gg-model"><span class="mchip t-${esc(mod.tier || 'multi-node')}" title="one model across ${num(g.nodes || members.length)} nodes">` +
+    `<span><b>${esc(id)}</b> · ${esc(tier)} ${mstatePill(mod)}</span>` +
+    `<span class="m-id">${layout} · ${efa ? 'over EFA' : 'NCCL over TCP'} · ${num(g.nodes || members.length)} nodes · ${usd(cost)}/hr</span></span></div>` +
+    `</div>`
+  );
+}
 // Models scaled to zero hold no slot; said in words so they are not taken for missing.
 function infraZero(m) {
   const names = Object.keys(m.state)
@@ -1493,38 +1797,35 @@ function infraZero(m) {
     : '';
 }
 function infraGpu(m, shown) {
+  const note = srcNote('dcgm');
   const all = m.nodes.filter((n) => n.isGpu);
   if (!all.length)
     return (
+      note +
       '<div class="infra-empty">No GPU nodes are running, which costs nothing. Deploying a model starts one; expect a few minutes for the node and its GPU software.</div>' +
       infraZero(m)
     );
   const list = shown.filter((n) => n.isGpu && (!infraUi.free || n.free > 0));
-  if (!list.length) return `<div class="infra-empty">No GPU node matches the filter. ${all.length} running.</div>`;
+  if (!list.length) return note + `<div class="infra-empty">No GPU node matches the filter. ${all.length} running.</div>`;
   const pools = [...new Set(list.map((n) => n.pool))].sort((a, b) => poolRank(a) - poolRank(b) || (a < b ? -1 : 1));
-  let rows = '';
+  let out = note;
   for (const pool of pools) {
-    const mine = list.filter((n) => n.pool === pool).sort((a, b) => b.free - a.free || (a.host < b.host ? -1 : 1));
+    const mine = list.filter((n) => n.pool === pool);
     const unit = pool === 'gpu-shared' ? 'slices' : 'GPUs';
     const slots = mine.reduce((a, n) => a + (n.gpu || 0), 0),
       taken = mine.reduce((a, n) => a + n.taken, 0);
-    rows += `<tr class="grp"><td colspan="8"><b class="m-id" style="color:var(--text)">${esc(pool)}</b> · ${mine.length} node${mine.length === 1 ? '' : 's'} · ${taken} of ${slots} ${unit} in use · ${slots - taken ? slots - taken + ' free' : 'none free'}<span style="float:right">${usd(mine.reduce((a, n) => a + (n.hourly || 0), 0))}/hr</span></td></tr>`;
-    for (const n of mine) {
-      const open = infraIsOpen(n.name, all.length);
-      const mini =
-        n.gpuPods.map((p) => `<i class="${p.model ? 'u' : 'o'}"></i>`.repeat(Math.max(1, p.gpu))).join('') +
-        '<i class="f"></i>'.repeat(n.free);
-      const names = [...new Set(n.gpuPods.map((p) => p.model || p.name))];
-      const util = n.stats && n.stats.util && n.stats.util.length ? Math.round(Math.max.apply(null, n.stats.util.map((x) => x || 0))) + '%' : '—';
-      rows +=
-        `<tr data-toggle="${esc(n.name)}" onclick="infraToggle(this.dataset.toggle)" aria-expanded="${open}"><td><span class="dot ${n.gpu ? 'ok' : 'bad'}"></span><button class="nlink" data-node="${esc(n.name)}" onclick="event.stopPropagation();openNode(this.dataset.node)">${esc(n.host)}</button></td>` +
-        `<td><span class="m-id">${esc(n.instance)}</span>${n.gpuProduct ? ' <span class="muted">' + esc(n.gpuProduct) + '</span>' : ''}</td><td>${esc(String(n.zone).slice(-2))}</td><td>${esc(capName(n.capacity))}</td>` +
-        `<td><span class="mslots" title="${n.taken} of ${n.gpu || 0} in use">${mini || '<span class="muted">—</span>'}</span></td><td>${names.length ? esc(names.join(', ')) : '<span class="muted">empty</span>'}</td>` +
-        `<td class="num">${util}</td><td class="num">${usd(n.hourly)}</td></tr>`;
-      if (open) rows += `<tr class="exp"><td colspan="8">${infraGpuDetail(n, m)}</td></tr>`;
-    }
+    out += `<div class="gpool"><span><b class="m-id" style="color:var(--text)">${esc(pool)}</b> · ${mine.length} node${mine.length === 1 ? '' : 's'} · ${taken} of ${slots} ${unit} in use · ${slots - taken ? slots - taken + ' free' : 'none free'}</span><span class="gp-cost">${usd(mine.reduce((a, n) => a + (n.hourly || 0), 0))}/hr</span></div>`;
+    const groups = {};
+    mine.filter((n) => n.groupId).forEach((n) => (groups[n.groupId] = groups[n.groupId] || []).push(n));
+    Object.keys(groups)
+      .sort()
+      .forEach((id) => (out += gpuGroupBlock(id, groups[id], m)));
+    mine
+      .filter((n) => !(n.groupId && groups[n.groupId]))
+      .sort((a, b) => (a.ready === false) - (b.ready === false) || b.free - a.free || (a.host < b.host ? -1 : 1))
+      .forEach((n) => (out += gpuNodeRow(n, m, null)));
   }
-  return `<table><thead><tr><th>Node</th><th>Type</th><th>Zone</th><th>Capacity</th><th>Slots</th><th>Models</th><th class="num">GPU use</th><th class="num">$/hr</th></tr></thead><tbody>${rows}</tbody></table>${infraZero(m)}`;
+  return out + infraZero(m);
 }
 const INFRA_COLS = [
   ['name', 'Node', (n) => n.host],
@@ -1557,7 +1858,7 @@ function infraPlatform(m, shown) {
             `<tr class="${n.memPct >= INFRA.memWarn || n.cpuPct >= INFRA.cpuWarn ? 'hot' : ''}" data-node="${esc(n.name)}" onclick="openNode(this.dataset.node)"><td><span class="m-id" style="color:var(--text);font-weight:700">${esc(n.host)}</span></td>` +
             `<td><span class="m-id">${esc(n.instance)}</span> <span class="muted">${esc(capName(n.capacity))}</span></td><td>${esc(poolName(n.pool))}</td><td>${esc(String(n.zone).slice(-2))}</td>` +
             `<td>${ubar(n.cpuPct, n.cpuReq, INFRA.cpuWarn)}</td><td>${ubar(n.memPct, n.memReq, INFRA.memWarn, INFRA.memBad)}</td>` +
-            `<td class="num">${n.pods.length}</td><td>${relTime(n.created)}</td><td class="num">${usd(n.hourly)}</td></tr>`,
+            `<td class="num">${n.pods.length}</td><td>${relTime(n.created)}</td><td class="num">${nodeUsd(n)}</td></tr>`,
         )
         .join('')
     : `<tr class="nolink"><td colspan="${INFRA_COLS.length}" class="muted">No platform node matches the filter.</td></tr>`;
@@ -1622,20 +1923,8 @@ function infra() {
   put('infra-gpu', infraGpu(m, shown));
   put('infra-platform', infraPlatform(m, shown));
   put('infra-nodepools', infraPools(m));
-  $('infra-expand').textContent = infraDefaultOpen(gpuNodes.length) ? 'Collapse all' : 'Expand all';
-  $('infra-expand').dataset.count = gpuNodes.length;
 }
 function infraRefresh() {
-  infra();
-}
-function infraToggle(name) {
-  if (infraUi.toggled.has(name)) infraUi.toggled.delete(name);
-  else infraUi.toggled.add(name);
-  infra();
-}
-function infraExpandAll() {
-  infraUi.allOpen = !infraDefaultOpen(Number($('infra-expand').dataset.count || 0));
-  infraUi.toggled.clear();
   infra();
 }
 function infraToggleFree() {
@@ -1672,45 +1961,99 @@ function invCard(iv) {
   const sevB = sev
     ? `<span class="sev" style="background:${fSev(sev)}22;color:${fSev(sev)}">${esc(sev)}</span>`
     : '';
-  const did = 'invd-' + iv.id;
   const detail =
-    `<div id="${esc(did)}" class="inv-detail" style="display:none">` +
+    `<details class="inv-detail" data-k="inv-${esc(iv.id)}"><summary class="inv-more">details</summary>` +
     (risk ? `<div class="inv-k">Risk assessment</div><div class="inv-v">${esc(risk)}</div>` : '') +
     `<div class="inv-k">Proposed fix commands</div>` +
     (cmds.length
       ? `<pre class="inv-cmds">${esc(cmds.join('\n'))}</pre>`
       : '<div class="inv-v muted">No commands proposed — nothing to apply (informational).</div>') +
-    `</div>`;
-  return `<div class="alert"><span class="ai">🔧</span><div style="flex:1"><div class="at">${esc(iv.resource_kind || '')} ${esc(iv.resource_name || '')} — fix ready ${sevB}</div><div class="ad">${esc(summary.slice(0, 240))}</div><a class="inv-more" data-target="${esc(did)}" onclick="toggleDetail(this)">details ▸</a>${detail}</div><div class="ax"><button class="btn approve" data-id="${esc(iv.id)}" onclick="approve(this.dataset.id,this)">Approve fix</button><button class="btn dismiss" data-id="${esc(iv.id)}" onclick="dismiss(this.dataset.id,this)">Dismiss</button></div></div>`;
+    `</details>`;
+  return `<div class="alert"><span class="ai">🔧</span><div style="flex:1"><div class="at">${esc(iv.resource_kind || '')} ${esc(iv.resource_name || '')} — fix ready ${sevB}</div><div class="ad">${esc(summary.slice(0, 240))}</div>${detail}</div><div class="ax"><button class="btn approve" data-id="${esc(iv.id)}" onclick="approve(this.dataset.id,this)">Approve fix</button><button class="btn dismiss" data-id="${esc(iv.id)}" onclick="dismiss(this.dataset.id,this)">Dismiss</button></div></div>`;
 }
-function toggleDetail(a) {
-  const e = document.getElementById(a.dataset.target);
-  const o = e.style.display === 'none';
-  e.style.display = o ? 'block' : 'none';
-  a.textContent = o ? 'hide details ▾' : 'details ▸';
+const stateTarget = (st) => {
+  const o = String(st.obj || '');
+  return st.model
+    ? ['model', st.model]
+    : o.startsWith('node/')
+      ? ['node', o.slice(5)]
+      : o.startsWith('argocd/')
+        ? ['link', 'argocd']
+        : ['view', 'infra'];
+};
+const KEYS_CLICK = `role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}"`;
+function stateRow(st) {
+  const name = st.model || stateObjName(st);
+  const [k, arg] = stateTarget(st);
+  return `<div class="state-row alert clickable" data-kind="${esc(k)}" data-arg="${esc(arg)}" onclick="alertOpen(this.dataset.kind,this.dataset.arg)" ${KEYS_CLICK}><span class="ai">⏳</span><div class="sr-w"><div class="at"><b>${esc(name)}</b> · ${esc(stateWord(st))} ${esc(stateTiming(st))}</div><div class="ad">${esc(st.message || '')}${stateOver(st) ? ' · over its budget' : ''}</div></div>${stateBar(st)}</div>`;
+}
+// States in progress: the backend's `states`, oldest first.
+function statesHTML() {
+  const list = (D.states || []).slice().sort((a, b) => (a.since || 0) - (b.since || 0));
+  return list.length
+    ? list.map(stateRow).join('')
+    : '<div class="muted" style="font-size:12px;padding:8px 0">Nothing in progress</div>';
+}
+function agentCard() {
+  const a = agentInfo();
+  const pend = a.pending
+    ? `<div class="at" style="margin-top:8px;color:var(--green)">${a.pending} fix${a.pending === 1 ? '' : 'es'} to approve (listed under Alerts)</div>`
+    : '';
+  if (a.state == null) return `<div class="ag-state">—</div>${pend}`;
+  const why =
+    {
+      on: 'Watching events; it investigates failures and proposes fixes for you to approve.',
+      off: (a.reason || 'Not running.') + '. ' + AGENT_HOWTO,
+      stale: `No heartbeat for over 5 minutes (last ${ago(a.updatedAt)}). Check the event-watcher pod in ai-platform.`,
+      unknown: 'The dashboard cannot read the agent’s heartbeat.',
+    }[a.state] || '';
+  return `<div class="ag-state ${esc(a.state)}">${esc(a.state)}</div><div class="muted" style="font-size:11.5px;margin-top:4px;line-height:1.5">${esc(why.replace('..', '.'))}</div>${isNum(a.updatedAt) && a.updatedAt ? `<div class="muted" style="font-size:11px;margin-top:6px">heartbeat ${esc(ago(a.updatedAt))}</div>` : ''}${pend}`;
+}
+// Argo CD: problem apps as chips (with their state's elapsed / budget), healthy ones folded.
+function argoGrid() {
+  if (!(D.sources || {}).argocd) return '<div class="muted">Argo CD status unavailable</div>';
+  const a = D.argocd || [];
+  if (!a.length) return '<div class="muted">no applications</div>';
+  const good = (x) => x.health === 'Healthy' && x.sync === 'Synced';
+  const ok = a.filter(good),
+    bad = a.filter((x) => !good(x));
+  const chip = (x) => {
+    const st = (D.states || []).find((y) => y.obj === 'argocd/' + x.name);
+    const at = (D.attention || []).find((y) => y.obj === 'argocd/' + x.name);
+    const cls = good(x)
+      ? ''
+      : x.health === 'Degraded' || x.health === 'Missing' || (at && at.sev === 'crit')
+        ? 'crit'
+        : at
+          ? 'warn'
+          : 'prog';
+    const dot = { crit: 'bad', warn: 'warn', prog: 'info', '': 'ok' }[cls];
+    const t = st ? ' · ' + stateTiming(st) : '';
+    return `<span class="argo-chip ${cls}" title="${esc(x.sync)} · ${esc(x.health)}"><span class="dot ${dot}" style="margin-right:0"></span>${esc(x.name)}${cls ? ` <span class="muted">${esc(x.health !== 'Healthy' ? x.health : x.sync)}${esc(t)}</span>` : ''}</span>`;
+  };
+  return (
+    (bad.length ? `<div class="argo-grid">${bad.map(chip).join('')}</div>` : '') +
+    `<div class="argo-ok">✓ ${ok.length} healthy</div>` +
+    (ok.length
+      ? `<details class="argo-more" data-k="argo-ok"><summary>show them</summary><div class="argo-grid" style="margin-top:6px">${ok.map(chip).join('')}</div></details>`
+      : '')
+  );
 }
 function healthView() {
-  const al = alertList();
-  $('health-alerts').innerHTML =
+  const al = alerts();
+  putKeep(
+    'health-alerts',
     (invs.length ? invs.map(invCard).join('') : '') +
-    (al.length
-      ? al.map(alertRow).join('')
-      : invs.length
-        ? ''
-        : '<div class="muted" style="padding:8px 0">✓ All models and apps healthy · no pending fixes</div>');
-  const a = D.argocd || [];
-  $('argo-sync').innerHTML = (D.sources || {}).argocd
-    ? a.length
-      ? a
-          .map(
-            (x) =>
-              `<div class="alert"><span class="ai">${x.health === 'Healthy' && x.sync === 'Synced' ? '🟢' : '🟡'}</span><div><div class="at">${esc(x.name)}</div><div class="ad">${esc(x.sync)} · ${esc(x.health)}</div></div></div>`,
-          )
-          .join('')
-      : '<div class="muted">no applications</div>'
-    : '<div class="muted">ArgoCD status unavailable</div>';
-}
-// Mutating calls carry X-Requested-With: the backend requires it as CSRF
+      (al.length
+        ? al.map(alertRow).join('')
+        : invs.length
+          ? ''
+          : '<div class="muted" style="padding:8px 0">✓ Nothing needs attention · no pending fixes</div>'),
+  );
+  putKeep('health-states', statesHTML());
+  put('health-agent', agentCard());
+  putKeep('argo-sync', argoGrid());
+}// Mutating calls carry X-Requested-With: the backend requires it as CSRF
 // protection and (on the ALB path) oauth2-proxy injects the verified identity
 // token. A non-OK response means auth/CSRF was refused — surface it rather than
 // silently resetting the button (e.g. approvals aren't available on the raw
@@ -1802,6 +2145,58 @@ function copyCurl(name, ev) {
   }
 }
 
+// A multi-node model in its drawer: groups and nodes, the network between
+// them, and each node with its place in the group (opens the node's drawer).
+function groupKV(m) {
+  const g = m.group,
+    n = m.replicas || 1;
+  const efa = g.efa != null ? g.efa : (g.efaPerNode || 0) > 0;
+  return (
+    `<span class="k">Groups</span><span class="v">${n} group${n === 1 ? '' : 's'} × ${g.nodes} nodes · ${m.availableReplicas || 0} of ${n} serving</span>` +
+    (g.tp != null || g.pp != null ? `<span class="k">Layout</span><span class="v">PP${esc(g.pp)} × TP${esc(g.tp)}</span>` : '') +
+    `<span class="k">Between nodes</span><span class="v">${efa ? `EFA${g.efaPerNode ? `, ${g.efaPerNode} device${g.efaPerNode === 1 ? '' : 's'} per node` : ''}` : 'TCP (no EFA devices requested)'}</span>`
+  );
+}
+const findNode = (name) =>
+  (D.nodes || []).find((x) => x.name === name) ||
+  (D.nodes || []).find((x) => x.name.split('.')[0] === String(name).split('.')[0]);
+function groupHTML(m) {
+  const g = m && m.group;
+  if (!g || !(g.members || []).length) return '';
+  const st = modelState(m);
+  let wi = 0;
+  const rows = g.members
+    .map((x) => {
+      const leader = x.role ? x.role === 'leader' : x.worker === 0;
+      const role = leader ? 'leader' : 'worker ' + (x.worker != null ? x.worker : ++wi);
+      const n = x.node ? findNode(x.node) : null;
+      const gm = n ? gpuUtilMem(n) : '';
+      const state = x.ready
+        ? 'ready'
+        : !x.node
+          ? 'waiting for a node'
+          : leader && st
+            ? `${stateWord(st)} ${stateTiming(st)}`
+            : leader
+              ? 'loading'
+              : 'joined';
+      return (
+        `<span class="k">${manyGroups(m) ? 'Group ' + esc(x.index) + ', ' : ''}${esc(role)}</span><span class="v">` +
+        (x.node
+          ? `<button class="nlink" data-node="${esc(x.node)}" onclick="openNode(this.dataset.node)">${esc(x.node.split('.')[0])}</button>`
+          : '<span class="muted">no node yet</span>') +
+        ` <span class="muted">· ${esc(state)}${gm && gm !== 'util — · mem —' ? ' · GPU ' + esc(gm) : ''}</span></span>`
+      );
+    })
+    .join('');
+  return `<div class="sec-title">Nodes · ${groupReady(m)}${isNum(g.costHr) ? ' · ' + usd(g.costHr) + '/hr' : ''}</div><div class="kv">${rows}</div>`;
+}
+const manyGroups = (m) => (m.replicas || 1) > 1;
+const evTs = (e) => (e && e.ts ? Date.parse(e.ts) / 1000 : null);
+function evRow(e, muted) {
+  const t = evTs(e);
+  return `<div class="ev ${muted ? 'muted' : e.type === 'Warning' ? 'warn' : ''}"${muted ? ' title="Expected while the model loads: the readiness probe fails until vLLM is up. Not an alert."' : ''}>${isNum(t) ? `<span class="ev-t" title="UTC">${esc(utc(t))}</span>` : ''}<span class="ev-r">${esc(e.reason)}</span> <span class="ev-m">${esc(e.message)}</span>${e.count > 1 ? ` <span class="muted">×${esc(e.count)}</span>` : ''}</div>`;
+}
 function deployHTML(m) {
   const d = m && m.deploy;
   const rerr = m && m.reconcileError;
@@ -1818,12 +2213,32 @@ function deployHTML(m) {
       `<span class="k">Container</span><span class="v" style="color:var(--orange)">${esc(d.waiting.reason || '')}${d.waiting.message ? ` — ${esc(d.waiting.message)}` : ''}</span>`,
     );
   h += `<div class="kv">${rows.join('')}</div>`;
-  if (d.provisioning && d.provisioning.length)
-    h += `<div class="dep-warn"><b>⚠ GPU capacity</b> — Karpenter can't launch a node:<ul>${d.provisioning.map((e) => `<li>${esc(e.reason)}: ${esc(e.message)}</li>`).join('')}</ul></div>`;
-  if (d.events && d.events.length)
-    h += `<div class="sub-title">Recent events</div><div class="ev-list">${d.events.map((e) => `<div class="ev ${e.type === 'Warning' ? 'warn' : ''}"><span class="ev-r">${esc(e.reason)}</span> <span class="ev-m">${esc(e.message)}</span>${e.count > 1 ? ` <span class="muted">×${e.count}</span>` : ''}</div>`).join('')}</div>`;
-  if (d.log && d.log.length)
-    h += `<div class="sub-title">Model loading · log tail</div><div class="code logtail">${d.log.map((l) => esc(l)).join('\n')}</div>`;
+  // Karpenter's capacity events matter while the model waits for a node; once
+  // the backend says it is loading (a node was found), they are history.
+  if (d.provisioning && d.provisioning.length && m.state === 'waiting-for-capacity')
+    h += `<div class="dep-warn"><b>⚠ GPU capacity</b> — Karpenter has not launched a node yet; it keeps trying other instance types and zones:<ul>${d.provisioning.map((e) => `<li>${esc(e.reason)}: ${esc(e.message)}</li>`).join('')}</ul></div>`;
+  const ev = (d.events || []).slice().sort((a, b) => (evTs(b) || 0) - (evTs(a) || 0));
+  if (ev.length) {
+    const pod = (D.pods || []).find((p) => p.name === d.pod);
+    const since = pod && isNum(pod.startedAt) ? pod.startedAt : null;
+    const cur = ev.filter((e) => !(since && isNum(evTs(e)) && evTs(e) < since)),
+      old = ev.filter((e) => !cur.includes(e));
+    const muted = (e) => e.muted === true;   // the backend's rule: a probe failure of a loading pod
+    h +=
+      `<div class="sub-title">Events${since ? ' · since this container started' : ''}</div><div class="ev-list">` +
+      cur
+        .filter((e) => !muted(e))
+        .map((e) => evRow(e, false))
+        .join('') +
+      cur
+        .filter(muted)
+        .map((e) => evRow(e, true))
+        .join('') +
+      `</div>` +
+      (old.length
+        ? `<details class="ev-old" data-k="ev-old"><summary>${old.length} earlier event${old.length === 1 ? '' : 's'}</summary><div class="ev-list">${old.map((e) => evRow(e, false)).join('')}</div></details>`
+        : '');
+  }
   return h;
 }
 function scaleBadge(m) {
@@ -1847,7 +2262,7 @@ function scaleHTML(m) {
       pct = Math.round(((a.current - a.min) / span) * 100);
     const col = a.atMax ? 'var(--red)' : a.saturated ? 'var(--amber)' : 'var(--green)';
     const tag = mquiet(m)
-      ? `<span class="stag ${mstate(m.status)[0]}">${mstate(m.status)[1]}</span>`
+      ? `<span class="stag ${mstateOf(m)[0]}">${mstateOf(m)[1]}</span>`
       : a.atMax
         ? '<span class="stag crit">at max · add capacity</span>'
         : a.saturated
@@ -1874,6 +2289,67 @@ function scaleHTML(m) {
   });
   return h;
 }
+// ---------------------------------------------------------------------------
+// Model drawer: rendered once per open, then patched section by section, so
+// the log keeps its element and scroll, and open <details> stay open.
+// ---------------------------------------------------------------------------
+let drawerKey = null;
+function drawerHead(m) {
+  const ll = m.lastLoad && isNum(m.lastLoad.seconds) ? m.lastLoad : null;
+  return (
+    `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-right:34px">${mdot(m)}<span style="font-size:19px;font-weight:800">${esc(m.name)}</span>${tierBadge(m.tier)}${mstatePill(m)}</div>` +
+    `<div class="m-id" style="margin-top:4px">${esc(m.model)}</div>` +
+    `<div style="margin-top:6px;font-size:12px">${placementHTML(m)} <span class="muted">·</span> <span class="m-id">${usdOr(m.costHr)}/hr</span></div>` +
+    (ll
+      ? `<div class="muted" style="font-size:11.5px;margin-top:4px">last load took ${dur(ll.seconds, true)}${isNum(ll.endedAt) ? ` · ready at ${esc(utc(ll.endedAt))} UTC` : ''}</div>`
+      : '')
+  );
+}
+function drawerKpis(m) {
+  const s = srcHasData('litellm-metrics');
+  const tpd = isNum(m.tokPerDollar) && mServing(m) && !noTraffic(m) ? num(m.tokPerDollar) : '—';
+  return `<div class="mini-kpi"><div class="mk"><div class="mkv" style="color:var(--green)">${s ? num(m.rpm) : '—'}</div><div class="mkl">req/min · ${esc(win('traffic'))}</div></div><div class="mk"><div class="mkv">${s ? ms(m.ttftP95) : '—'}</div><div class="mkl">first token p95${srcTag(m)}</div></div><div class="mk"><div class="mkv">${usdOr(m.costHr)}</div><div class="mkl">$/hr</div></div><div class="mk"><div class="mkv">${tpd}</div><div class="mkl">output tok/$</div></div></div>`;
+}
+function drawerConfig(m) {
+  const s = srcHasData('litellm-metrics');
+  const kv = (k, v) => `<span class="k">${k}</span><span class="v">${v}</span>`;
+  const reps =
+    m.scale && m.scale.length
+      ? ''
+      : m.prefillReplicas != null
+        ? kv('Prefill / Decode', `${m.prefillReplicas} / ${m.decodeReplicas} replicas`)
+        : m.group
+          ? groupKV(m)
+          : m.replicas != null
+            ? kv('Replicas', `${m.availableReplicas || 0} / ${m.replicas} ready`)
+            : '';
+  const traffic = s
+    ? kv('Error rate', errTxt(m)) +
+      kv('Output tokens/s', num(m.tps) + (isNum(m.tpsNow) ? ` <span class="muted">· now ${num(m.tpsNow)}</span>` : '')) +
+      kv('Input tokens/s', num(m.inTps)) +
+      kv('Whole request p50 / p95', m.p50 == null ? '—' : ms(m.p50) + ' / ' + ms(m.p95)) +
+      (m.latencySource ? kv('Latency measured by', m.latencySource === 'vllm' ? 'vLLM' : 'LiteLLM') : '') +
+      kv('Window', `${esc(winWords('traffic'))} · “now” = ${esc(winWords('now'))}`)
+    : '';
+  const health =
+    m.health && m.health.toLowerCase() !== 'healthy' && mServing(m)
+      ? kv('Health', `${esc(m.health)} <span class="muted">· LiteLLM health check; an alert only if it lasts over 5 min</span>`)
+      : m.health
+        ? kv('Health', esc(m.health))
+        : '';
+  return `<div class="sec-title">Configuration</div><div class="kv">${kv('Serving tier', tierLabel(m.tier))}${kv('GPU', esc(m.gpu))}${reps}${m.router ? kv('llm-d router', esc(m.router)) : ''}${traffic}${health}</div>`;
+}
+function drawerSections(m) {
+  return [
+    ['dm-head', drawerHead(m)],
+    ['dm-kpis', drawerKpis(m)],
+    ['dm-config', drawerConfig(m)],
+    ['dm-scale', scaleHTML(m)],
+    ['dm-group', groupHTML(m)],
+    ['dm-deploy', deployHTML(m)],
+  ];
+}
+const LOG_SHELL = `<div id="dm-log" class="logbox" hidden><div class="sec-title" style="margin-bottom:6px">Model log</div><div class="log-head"><span class="log-phase" id="dm-log-phase"></span><span class="log-btns"><button id="dm-log-wrap" aria-pressed="false" onclick="logWrap()">wrap</button><button onclick="logCopy(this)">copy</button><button onclick="logCmd(this)" title="Copy the kubectl command for the full log">full log</button></span></div><div class="logwrap"><div class="code logview" id="dm-log-body" tabindex="0" role="log" aria-label="Model log" onscroll="logScrolled()" onclick="logExpand(event)"></div><button class="log-new" id="dm-log-new" hidden onclick="logJump()"></button></div><div class="log-cmd muted m-id" id="dm-log-cmd"></div></div>`;
 function openModel(name, keep) {
   const m = (D.models || []).find((x) => x.name === name);
   if (!m) {
@@ -1884,25 +2360,178 @@ function openModel(name, keep) {
   selectedNode = null;
   selectedTeam = null;
   if (!keep) history.replaceState(null, '', '#models/model/' + encodeURIComponent(name));
-  const s = srcHasData('litellm-metrics');
-  $('drawer').innerHTML = `<button class="drawer-x" onclick="closeDrawer()">×</button>
-   <div style="display:flex;align-items:center;gap:10px">${mdot(m)}<span style="font-size:19px;font-weight:800">${esc(m.name)}</span>${tierBadge(m.tier)}${mpill(m)}</div>
-   <div class="m-id" style="margin-top:4px">${esc(m.model)}</div>
-   <div class="mini-kpi"><div class="mk"><div class="mkv" style="color:var(--green)">${s ? num(m.rpm) : '—'}</div><div class="mkl">req/min</div></div><div class="mk"><div class="mkv">${s ? ms(m.p95) : '—'}</div><div class="mkl">p95</div></div><div class="mk"><div class="mkv">$${(m.costHr || 0).toFixed(2)}</div><div class="mkl">$/hr</div></div><div class="mk"><div class="mkv">${m.tokPerDollar != null ? num(m.tokPerDollar) : '—'}</div><div class="mkl">tok/$</div></div></div>
-   <div class="sec-title">Configuration</div>
-   <div class="kv"><span class="k">Serving tier</span><span class="v">${tierLabel(m.tier)}</span><span class="k">GPU</span><span class="v">${esc(m.gpu)}</span>${m.scale && m.scale.length ? '' : m.prefillReplicas != null ? `<span class="k">Prefill / Decode</span><span class="v">${m.prefillReplicas} / ${m.decodeReplicas} replicas</span>` : m.replicas != null ? `<span class="k">Replicas</span><span class="v">${m.availableReplicas || 0} / ${m.replicas} ready</span>` : ''}${m.router ? `<span class="k">llm-d router</span><span class="v">${esc(m.router)}</span>` : ''}${s ? `<span class="k">Error rate</span><span class="v">${m.errPct == null ? '—' : m.errPct + '%'}</span><span class="k">Tokens/s</span><span class="v">${num(m.tps)}</span>` : ''}${m.health ? `<span class="k">Health</span><span class="v">${esc(m.health)}</span>` : ''}</div>
-   ${scaleHTML(m)}
-   ${deployHTML(m)}
-   <div class="sec-title">Call it (via LiteLLM)</div>
-   <div class="code">curl $LITELLM/v1/chat/completions \
-  -H "Authorization: Bearer $KEY" \
+  const key = 'model:' + name,
+    secs = drawerSections(m);
+  if (keep && drawerKey === key) {
+    secs.forEach(([id, h]) => putKeep(id, h));
+    logUpdate(m);
+    return;
+  }
+  drawerKey = key;
+  const dr = $('drawer');
+  dr._last = null;
+  dr.innerHTML =
+    `<button class="drawer-x" aria-label="Close" onclick="closeDrawer()">×</button>` +
+    secs.map(([id, h]) => `<div id="${id}">${h}</div>`).join('') +
+    LOG_SHELL +
+    `<div class="sec-title">Call it (via LiteLLM)</div>
+   <div class="code">curl $LITELLM/v1/chat/completions \\
+  -H "Authorization: Bearer $KEY" \\
   -d '{"model":"${esc(m.name)}","messages":[{"role":"user","content":"Hi"}]}'</div>
    <div style="display:flex;gap:8px;margin-top:18px"><button class="btn approve" style="flex:1" onclick="openLink('langfuse')">📊 Langfuse</button><button class="btn dismiss" style="flex:1" onclick="openLink('webui')">💬 WebUI</button></div>`;
-  if (!keep) {
-    showDrawer();
+  secs.forEach(([id, h]) => {
+    const el = $(id);
+    if (el) el._last = h;
+  });
+  LOG = logFresh(null);
+  logUpdate(m);
+  if (!keep) showDrawer();
+}
+
+// ---------------------------------------------------------------------------
+// Log viewer. The backend keeps a ring buffer per pod (`logs[pod]` = {lines,
+// seq, phase}; `seq` counts every line it ever appended, so the last
+// `seq - lastSeq` lines are new). The page appends only those, follows the
+// bottom while the reader is there, and otherwise counts "▼ N new lines".
+// ---------------------------------------------------------------------------
+const LOG_MAX = 400;
+let logWrapOn = false;
+const logFresh = (pod) => ({ pod, seq: null, pending: 0, lines: [], fresh: true });
+let LOG = logFresh(null);
+// The text of one line (a string, or {text, full}): progress bars ("\r") keep
+// their last state, colours dropped.
+function logText(l) {
+  const raw = typeof l === 'string' ? l : l ? l.text : '';
+  const parts = String(raw == null ? '' : raw)
+    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+    .split('\r');
+  for (let i = parts.length - 1; i >= 0; i--) if (parts[i].trim()) return parts[i];
+  return '';
+}
+// Which lines to add: {reset, lines}; reset when the buffer restarted or we missed lines.
+function logNew(lastSeq, e) {
+  const lines = (e && e.lines) || [];
+  const seq = e && isNum(e.seq) ? e.seq : null;
+  if (lastSeq == null || seq == null || seq < lastSeq) return { reset: true, lines: lines.slice() };
+  const n = seq - lastSeq;
+  if (n === 0) return { reset: false, lines: [] };
+  if (n > lines.length) return { reset: true, lines: lines.slice() };
+  return { reset: false, lines: lines.slice(lines.length - n) };
+}
+const logAtBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+function logLineHTML(l) {
+  const full = l && typeof l === 'object' ? l.full : null;
+  const t = logText(l);
+  return typeof full === 'string'
+    ? `<div class="ll trunc" data-full="${esc(full)}" title="click to show the whole line" style="cursor:pointer">${esc(t)}</div>`
+    : `<div class="ll${full ? ' trunc' : ''}">${esc(t)}</div>`;
+}
+function logSource(m) {
+  const d = m.deploy || {};
+  const lead = m.group && (m.group.members || []).find((x) => x.role === 'leader' || x.worker === 0);
+  const pods = [d.pod, lead && lead.pod].filter(Boolean);
+  for (const pod of pods) if (D.logs && D.logs[pod]) return { pod, entry: D.logs[pod] };
+  return null;
+}
+function logPhase(phase, m) {
+  const st = modelStates(m.name).find((x) => x.kind === 'model-loading' || x.kind === 'model-waking');
+  const p = phase || (st && st.phase);
+  const parts = [p ? PHASE_LONG[p] || p : mServing(m) ? 'Serving' : 'Log'];
+  if (p === 'weights' && st && isNum(st.progress)) parts.push(Math.round(st.progress * 100) + '% of the shards');
+  if (st && isNum(st.since)) parts.push(dur(nowS() - st.since) + (isNum(st.budget) ? ' of ' + dur(st.budget) : ''));
+  return esc(parts.join(' · '));
+}
+function logUpdate(m) {
+  const box = $('dm-log'),
+    body = $('dm-log-body');
+  if (!box || !body) return;
+  const src = logSource(m);
+  box.hidden = !src;
+  if (!src) return;
+  if (LOG.pod !== src.pod) {
+    LOG = logFresh(src.pod);
+    body.innerHTML = '';
+  }
+  body.className = 'code logview' + (logWrapOn ? ' wrap' : '');
+  put('dm-log-phase', logPhase(src.entry.phase, m));
+  put('dm-log-cmd', src.pod ? esc(`kubectl logs -n inference ${src.pod} --all-containers --tail=${LOG_MAX} -f`) : '');
+  const add = logNew(LOG.seq, src.entry);
+  LOG.seq = src.entry.seq;
+  if (!add.reset && !add.lines.length) return;
+  const follow = LOG.fresh || logAtBottom(body);
+  const html = add.lines.map(logLineHTML).join('');
+  if (add.reset) {
+    body.innerHTML = html;
+    LOG.lines = add.lines.slice(-LOG_MAX);
+  } else {
+    body.insertAdjacentHTML('beforeend', html);
+    LOG.lines = LOG.lines.concat(add.lines).slice(-LOG_MAX);
+    while (body.children && body.children.length > LOG_MAX) body.firstElementChild.remove();
+  }
+  if (follow) {
+    body.scrollTop = body.scrollHeight;
+    LOG.pending = 0;
+  } else LOG.pending += add.lines.length;
+  LOG.fresh = false;
+  logNewBtn();
+}
+function logNewBtn() {
+  const b = $('dm-log-new');
+  if (!b) return;
+  b.hidden = !LOG.pending;
+  put('dm-log-new', LOG.pending ? `▼ ${LOG.pending} new line${LOG.pending === 1 ? '' : 's'}` : '');
+}
+function logScrolled() {
+  const body = $('dm-log-body');
+  if (body && LOG.pending && logAtBottom(body)) {
+    LOG.pending = 0;
+    logNewBtn();
   }
 }
+function logJump() {
+  const body = $('dm-log-body');
+  if (body) body.scrollTop = body.scrollHeight;
+  LOG.pending = 0;
+  logNewBtn();
+}
+function logWrap() {
+  logWrapOn = !logWrapOn;
+  const body = $('dm-log-body'),
+    b = $('dm-log-wrap');
+  if (body) body.classList.toggle('wrap', logWrapOn);
+  if (b) b.setAttribute('aria-pressed', String(logWrapOn));
+}
+function logExpand(ev) {
+  const l = ev.target && ev.target.closest && ev.target.closest('.ll[data-full]');
+  if (!l) return;
+  l.textContent = l.dataset.full;
+  l.classList.remove('trunc');
+  l.removeAttribute('data-full');
+}
+function copyText(text, btn, label) {
+  const done = (ok) => {
+    btn.textContent = ok ? 'copied' : 'copy failed';
+    setTimeout(() => (btn.textContent = label), 1500);
+  };
+  if (!navigator.clipboard) return done(false);
+  navigator.clipboard.writeText(text).then(
+    () => done(true),
+    () => done(false),
+  );
+}
+const logCopy = (btn) => copyText(LOG.lines.map(logText).join('\n'), btn, 'copy');
+const logCmd = (btn) => copyText(($('dm-log-cmd') || {}).textContent || '', btn, 'full log');
+// Node and team drawers: rewritten only when their content changed.
+function writeDrawer(key, html, keep) {
+  if (keep && drawerKey === key) return put('drawer', html);
+  drawerKey = key;
+  const dr = $('drawer');
+  dr._last = html;
+  dr.innerHTML = html;
+}
 function closeDrawer() {
+  drawerKey = null;
+  LOG = logFresh(null);
   selected = null;
   selectedNode = null;
   selectedTeam = null;
@@ -1919,21 +2548,28 @@ function showDrawer() {
   if (c) c.focus();
 }
 function openNode(name, keep) {
-  const n = (D.nodes || []).find((x) => x.name === name);
+  const n = findNode(name);
   if (!n) {
     closeDrawer();
     return;
   }
+  name = n.name;
   selectedNode = name;
   selected = null;
   selectedTeam = null;
   if (!keep) history.replaceState(null, '', '#infra/node/' + encodeURIComponent(name));
   const host = n.name.split('.')[0];
   const g = (D.gpu || []).find((x) => x.node === host);
-  const gutil =
-    g && g.util && g.util.length ? Math.round(g.util.reduce((a, b) => a + b, 0) / g.util.length) : null;
-  const gmemA = ((g && g.mem) || []).filter((x) => x != null);
+  const im = infraModel(),
+    me = im.nodes.find((x) => x.name === n.name) || Object.assign({ gpuPods: [], pods: [] }, n);
+  const glist = gpuList(me),
+    gu = glist.map((x) => x.util).filter(isNum);
+  const gutil = gu.length ? Math.round(gu.reduce((a, b) => a + b, 0) / gu.length) : null;
+  const gmemA = glist
+    .map((x) => (isNum(x.memUsedMi) && x.memTotalMi ? (100 * x.memUsedMi) / x.memTotalMi : null))
+    .filter(isNum);
   const gmem = gmemA.length ? Math.round(gmemA.reduce((s, x) => s + x, 0) / gmemA.length) : null;
+  const peers = me.groupId ? im.nodes.filter((x) => x.groupId === me.groupId && x.name !== n.name) : [];
   const np = (D.pods || []).filter((p) => p.node === name);
   const cpuReq = np.reduce((s, p) => s + (p.cpuReqM || 0), 0),
     memReq = np.reduce((s, p) => s + (p.memReqMi || 0), 0);
@@ -1962,7 +2598,10 @@ function openNode(name, keep) {
       ? `<div class="bar-lbl" style="margin-top:8px"><span>GPU memory</span><span>${gmem == null ? '—' : gmem + '%'}</span></div>` +
         bar(gmem || 0, (gmem || 0) > 90 ? 'var(--amber)' : 'var(--purple)')
       : '') +
-    `<div class="bar-lbl" style="margin-top:11px"><span>CPU${cpuUsedPct != null ? '' : ' requested'}</span><span>${cpuUsedPct != null ? `${(cpuUsed / 1000).toFixed(2)} / ${(cpuA / 1000).toFixed(1)} cores · ${cpuUsedPct}%` : `${(cpuReq / 1000).toFixed(1)} / ${(cpuA / 1000).toFixed(1)} cores · ${cpuPct}%`}</span></div>` +
+    (glist.length > 1
+      ? `<div class="np-sub">per GPU: ${glist.map((x) => `#${esc(x.idx)} ${pctTxt(x.util)}${isNum(x.memUsedMi) ? ` · ${gib(x.memUsedMi)}/${gib(x.memTotalMi)} GiB` : ''}`).join(' · ')}</div>`
+      : '') +
+    `<div class="bar-lbl" style="margin-top:11px"><span>CPU${cpuUsedPct != null ? '' : ' requested'}</span><span>${cpuUsedPct != null ? `${(cpuUsed / 1000).toFixed(2)} / ${isNum(n.vcpu) ? n.vcpu + ' vCPU' : (cpuA / 1000).toFixed(1) + ' cores allocatable'} · ${cpuUsedPct}%` : `${(cpuReq / 1000).toFixed(1)} / ${(cpuA / 1000).toFixed(1)} cores · ${cpuPct}%`}</span></div>` +
     bar(
       cpuUsedPct != null ? cpuUsedPct : cpuPct,
       (cpuUsedPct || cpuPct) > 85 ? 'var(--amber)' : 'var(--accent)',
@@ -1970,7 +2609,7 @@ function openNode(name, keep) {
     (cpuUsedPct != null
       ? `<div class="np-sub">requested ${(cpuReq / 1000).toFixed(1)} cores · ${cpuPct}%</div>`
       : '') +
-    `<div class="bar-lbl" style="margin-top:11px"><span>Memory${memUsedPct != null ? '' : ' requested'}</span><span>${memUsedPct != null ? `${(memUsed / 1024).toFixed(1)} / ${(memA / 1024).toFixed(1)} GiB · ${memUsedPct}%` : `${(memReq / 1024).toFixed(1)} / ${(memA / 1024).toFixed(1)} GiB · ${memPct}%`}</span></div>` +
+    `<div class="bar-lbl" style="margin-top:11px"><span>Memory${memUsedPct != null ? '' : ' requested'}</span><span>${memUsedPct != null ? `${(memUsed / 1024).toFixed(1)} / ${(memA / 1024).toFixed(1)} GiB allocatable${isNum(n.memCapMi) ? ` (${gib(n.memCapMi)} GiB RAM)` : ''} · ${memUsedPct}%` : `${(memReq / 1024).toFixed(1)} / ${(memA / 1024).toFixed(1)} GiB · ${memPct}%`}</span></div>` +
     bar(
       memUsedPct != null ? memUsedPct : memPct,
       (memUsedPct || memPct) > 85 ? 'var(--amber)' : 'var(--cyan)',
@@ -1994,15 +2633,22 @@ function openNode(name, keep) {
         .join('')
     : '<div class="muted" style="padding:6px 0">No pods scheduled</div>';
   const age = relTime(n.created);
-  $('drawer').innerHTML = `<button class="drawer-x" onclick="closeDrawer()">×</button>
-   <div style="display:flex;align-items:center;gap:10px"><span class="dot ok"></span><span style="font-size:19px;font-weight:800">${esc(host)}</span><span class="badge2 b-ray" style="background:var(--accent-soft);color:#c7d2fe">${esc(n.capacity || '')}</span></div>
+  const grp = me.groupId
+    ? `<span class="k">Multi-node</span><span class="v">${esc(me.groupId)} · ${esc(me.roleWord || 'member')}${peers.map((x) => ` · <button class="nlink" data-node="${esc(x.name)}" onclick="openNode(this.dataset.node)">${esc(x.host)}</button> <span class="muted">${esc(x.roleWord || '')}</span>`).join('')}</span>`
+    : '';
+  writeDrawer(
+    'node:' + n.name,
+    `<button class="drawer-x" aria-label="Close" onclick="closeDrawer()">×</button>
+   <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-right:34px"><span class="dot ${n.ready === false ? 'bad' : 'ok'}"></span><span style="font-size:19px;font-weight:800">${esc(host)}</span><span class="badge2 b-cap">${esc(capWord(n.capacityType || n.capacity))}</span>${nodeReadyTag(Object.assign({ host }, n))}</div>
    <div class="m-id" style="margin-top:4px">${esc(n.instance)}${n.gpuProduct ? ' · ' + esc(n.gpuProduct) : ''}</div>
-   <div class="mini-kpi"><div class="mk"><div class="mkv" style="color:var(--purple)">${gutil == null ? '—' : gutil + '%'}</div><div class="mkl">GPU util</div></div><div class="mk"><div class="mkv">${np.length}</div><div class="mkl">pods</div></div><div class="mk"><div class="mkv">$${(n.hourly || 0).toFixed(2)}</div><div class="mkl">$/hr</div></div></div>
+   <div class="mini-kpi"><div class="mk"><div class="mkv" style="color:var(--purple)">${gutil == null ? '—' : gutil + '%'}</div><div class="mkl">GPU util${glist.length > 1 ? ' (avg)' : ''} · now</div></div><div class="mk"><div class="mkv">${np.length}</div><div class="mkl">pods</div></div><div class="mk"><div class="mkv">${usdOr(n.hourly)}</div><div class="mkl">$/hr</div></div></div>
    <div class="sec-title">Node</div>
-   <div class="kv"><span class="k">Instance</span><span class="v">${esc(n.instance)}</span><span class="k">Capacity</span><span class="v">${esc(n.capacity || '')}</span><span class="k">GPUs</span><span class="v">${n.gpu || 0}</span><span class="k">Zone</span><span class="v">${esc(n.zone || '')}</span><span class="k">Nodepool</span><span class="v">${esc(n.pool === '__mng__' ? 'managed node group' : n.pool)}</span>${age ? `<span class="k">Age</span><span class="v">${esc(age)}</span>` : ''}</div>
+   <div class="kv"><span class="k">Instance</span><span class="v">${esc(n.instance)}</span><span class="k">Capacity</span><span class="v">${esc(capWord(n.capacityType || n.capacity))}</span><span class="k">Ready</span><span class="v">${n.ready === false ? '<span style="color:var(--red)">NotReady</span> · still billed' : n.ready === true ? 'yes' : '—'}</span><span class="k">GPUs</span><span class="v">${n.gpu || 0}</span>${isNum(n.vcpu) ? `<span class="k">vCPU</span><span class="v">${n.vcpu}</span>` : ''}<span class="k">Zone</span><span class="v">${esc(n.zone || '')}</span><span class="k">Nodepool</span><span class="v">${esc(n.pool === '__mng__' ? 'managed node group' : n.pool)}</span>${grp}${age ? `<span class="k">Age</span><span class="v">${esc(age)}</span>` : ''}</div>
    ${usage}
    <div class="sec-title">Pods by namespace <span class="muted" style="font-weight:500;text-transform:none;letter-spacing:0">· ${np.length} on node</span></div>
-   ${legend}${podsHtml}`;
+   ${legend}${podsHtml}`,
+    keep,
+  );
   if (!keep) {
     showDrawer();
   }
@@ -2020,7 +2666,9 @@ function openTeam(name, keep) {
   const pct = t.limit ? Math.min(100, Math.round((t.budget / t.limit) * 100)) : null;
   const bar = (p, col) =>
     `<div class="bar" style="margin-top:5px"><i style="width:${Math.min(100, Math.max(2, p))}%;background:${col}"></i></div>`;
-  $('drawer').innerHTML = `<button class="drawer-x" onclick="closeDrawer()">×</button>
+  writeDrawer(
+    'team:' + t.name,
+    `<button class="drawer-x" aria-label="Close" onclick="closeDrawer()">×</button>
    <div style="display:flex;align-items:center;gap:10px"><span style="font-size:17px">◐</span><span style="font-size:19px;font-weight:800">${esc(t.name)}</span></div>
    <div class="m-id" style="margin-top:4px">namespace: team-${esc(t.name)}</div>
    <div class="mini-kpi"><div class="mk"><div class="mkv" style="color:var(--green)">${num(t.reqsToday || 0)}</div><div class="mkl">req today</div></div><div class="mk"><div class="mkv">$${(t.spendToday || 0).toFixed(2)}</div><div class="mkl">spend today</div></div><div class="mk"><div class="mkv">${t.keys || 0}</div><div class="mkl">API keys</div></div></div>
@@ -2032,7 +2680,9 @@ function openTeam(name, keep) {
    <div class="sec-title">Call it (via LiteLLM)</div>
    <div class="code">curl $LITELLM/v1/chat/completions \\
   -H "Authorization: Bearer $TEAM_KEY" \\
-  -d '{"model":"<model>","messages":[{"role":"user","content":"Hi"}]}'</div>`;
+  -d '{"model":"<model>","messages":[{"role":"user","content":"Hi"}]}'</div>`,
+    keep,
+  );
   if (!keep) {
     showDrawer();
   }
@@ -2096,7 +2746,8 @@ function go(v, el) {
   document.querySelectorAll('.view').forEach((x) => x.classList.remove('active'));
   $('v-' + v).classList.add('active');
   document.querySelectorAll('.nav-item').forEach((x) => x.classList.remove('active'));
-  if (el) el.classList.add('active');
+  const nav = el || document.querySelectorAll('.nav-item')[NAVIX[v]];
+  if (nav) nav.classList.add('active');
   document.querySelector('.main').scrollTop = 0;
   curV = v;
   history.replaceState(null, '', '#' + v);

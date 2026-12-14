@@ -1,0 +1,117 @@
+# gpu-large — the largest GPU nodes (karpenter.tf, gpu_large_family_list), for
+# models of hundreds of GB.
+#
+# These families carry 8 local NVMe drives (p6: 30.4 TB). instanceStorePolicy
+# RAID0 makes Karpenter put the kubelet and containerd storage, and with it the
+# pods' emptyDir scratch where model weights are staged, on that array instead
+# of the EBS volume every other GPU node shares (gpu_node_volume_size_gib), and
+# at NVMe speed instead of gp3's 500 MB/s. Bottlerocket 1.22 and later.
+#
+# gpu-inference no longer launches these families. The nodes carry the same
+# workload-type label, so the serving tiers' node selector reaches them as it
+# is; the per-GPU memory floor of a large model (minVramPerGpuGiB) leaves only
+# these types.
+#
+# This file is named so it sorts after every other file here: Terraform
+# addresses each pool object by its position in the file list (karpenter.tf).
+---
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: gpu-large
+spec:
+  amiSelectorTerms:
+    - alias: bottlerocket@latest
+  metadataOptions:
+    # Hop limit 2 required so Bottlerocket's pluto (containerised) can reach
+    # IMDS to fetch the private DNS name during bootstrap.
+    httpPutResponseHopLimit: 2
+    httpTokens: required
+    httpEndpoint: enabled
+  role: ${role}
+  subnetSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: ${cluster_name}
+        Name: ${cluster_name}-private-*
+        Environment: ${environment}
+  securityGroupSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: ${cluster_name}
+        Environment: ${environment}
+  # Capacity Blocks / ODCRs, as for gpu-inference (gpu_capacity_reservation_ids).
+  ${gpu_capacity_reservation_selector}
+  instanceStorePolicy: RAID0
+  # The data volume keeps the OS's own data; images, kubelet and pod scratch
+  # live on the NVMe array.
+  blockDeviceMappings:
+    - deviceName: /dev/xvdb
+      ebs:
+        volumeSize: 100Gi
+        volumeType: gp3
+        encrypted: true
+  userData: |
+    [settings.container-runtime]
+    snapshotter = "soci"
+    # Classic SOCI lazy-loading (FUSE). We deliberately do NOT enable
+    # `pull-mode = "parallel-pull-unpack"`: PPU eagerly downloads + unpacks all
+    # layers concurrently and the Bottlerocket snapshotter PANICS mid-unpack on
+    # large multi-GB-layer images (e.g. the vLLM serving image), surfacing to
+    # the kubelet as
+    # "reading from server: EOF". Without a SOCI index for the image (no ECR
+    # pull-through cache) this snapshotter pulls the image the ordinary way.
+  tags:
+    karpenter.sh/discovery: ${cluster_name}
+    Environment: ${environment}
+    workload-type: gpu-large
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: gpu-large
+spec:
+  # Below gpu-inference (50): a model that fits a gpu-inference type gets one,
+  # and only a model that needs p5/p6 lands here. At equal weight Karpenter
+  # tries pools by name, later first, so gpu-large came before gpu-inference
+  # and took the first type that fit (Qwen4-35B on a p5e instead of the
+  # B200 its manifest allowed; Stockholm, 2026-12-05).
+  weight: 10
+  template:
+    metadata:
+      labels:
+        # The serving tiers select workload-type gpu-inference.
+        workload-type: gpu-inference
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: gpu-large
+      taints:
+        - key: nvidia.com/gpu
+          effect: NoSchedule
+      requirements:
+        # A node launched for a multi-node model with EFA carries
+        # ai-platform/efa=present (the pod asks for it); any other node gets a
+        # random value (Karpenter's Exists). The EFA device plugin runs only
+        # where it is "present": elsewhere no EFA interface is attached.
+        - key: ai-platform/efa
+          operator: Exists
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+        - key: kubernetes.io/os
+          operator: In
+          values: ["linux"]
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: [${gpu_capacity_types}]
+        - key: karpenter.k8s.aws/instance-family
+          operator: In
+          values: ${gpu_large_families}
+  # Two nodes of 8 GPUs; one costs $60-140/h on demand.
+  limits:
+    nvidia.com/gpu: "16"
+  disruption:
+    consolidationPolicy: WhenEmpty
+    consolidateAfter: 300s
+    budgets:
+      - nodes: "1"

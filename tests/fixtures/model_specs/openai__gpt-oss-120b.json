@@ -1,0 +1,30 @@
+{
+  "active_experts": 4,
+  "active_params": 5914476057,
+  "architecture": "GptOssForCausalLM",
+  "attn": {
+    "elems_per_layer": 1024,
+    "full_layers": 18,
+    "latent": false,
+    "window": 128,
+    "window_layers": 18
+  },
+  "checkpoint_bytes": 65248893184,
+  "checkpoint_quant": "mxfp4",
+  "checkpoint_quant_method": "mxfp4",
+  "expert_params": 114492573538,
+  "has_remote_code": false,
+  "head_dim": 64,
+  "hidden_size": 2880,
+  "is_moe": true,
+  "max_position": 131072,
+  "model_id": "openai/gpt-oss-120b",
+  "num_experts": 128,
+  "num_heads": 64,
+  "num_kv_heads": 8,
+  "num_layers": 36,
+  "params": 116829156672,
+  "rope_scaled": true,
+  "vocab_size": 201088,
+  "warnings": []
+}

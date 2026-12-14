@@ -72,7 +72,7 @@ spec:
               set -eu
               pip install --no-cache-dir --target=/pydeps \
                   kubernetes==37.0.3 \
-                  psycopg[binary]==3.3.9
+                  psycopg[binary]==3.3.10
           volumeMounts:
             - name: pydeps
               mountPath: /pydeps
@@ -145,6 +145,8 @@ spec:
               valueFrom: { configMapKeyRef: { name: platform-health-agent-config, key: PYTHON_IMAGE } }
             - name: KUBECTL_VERSION
               valueFrom: { configMapKeyRef: { name: platform-health-agent-config, key: KUBECTL_VERSION } }
+            - name: KIRO_CLI_VERSION
+              valueFrom: { configMapKeyRef: { name: platform-health-agent-config, key: KIRO_CLI_VERSION } }
             - name: DB_HOST
               valueFrom: { configMapKeyRef: { name: platform-health-agent-config, key: DB_HOST } }
             - name: DB_PORT
@@ -217,8 +219,10 @@ spec:
               - { key: pha__db.py, path: pha/db.py }
               - { key: pha__health.py, path: pha/health.py }
               - { key: pha__jobs.py, path: pha/jobs.py }
+              - { key: pha__loading.py, path: pha/loading.py }
               - { key: pha__log.py, path: pha/log.py }
               - { key: pha__rbac.py, path: pha/rbac.py }
+              - { key: pha__status.py, path: pha/status.py }
               - { key: pha__triggers.py, path: pha/triggers.py }
               - { key: pha__watch.py, path: pha/watch.py }
         - name: pydeps

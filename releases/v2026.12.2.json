@@ -1,0 +1,25 @@
+{
+  "version": "v2026.12.2",
+  "previous": "v2026.12.1",
+  "kubernetes": {
+    "supported": [
+      "1.36",
+      "1.37"
+    ],
+    "recommended": "1.37"
+  },
+  "required_tfvars": [],
+  "manual_steps": [
+    "Terraform 1.7.0 or newer is required (terraform version). Upgrade it before running the upgrade.",
+    "The EKS API allowlist (cluster_endpoint_public_access_cidrs in <env>.tfvars) now takes ranges of /16 or narrower. If yours has a broader one, replace it with narrower ranges before the upgrade, or the plan stops.",
+    "Karpenter replaces every GPU node of the gpu-inference node pool once, one node at a time, and the model on each loads again (minutes for a small model, 10 to 30 minutes for a large one): the pool gains a label for nodes launched with EFA interfaces. Models on p5, p5e, p5en, p6-b200 or p6-b300 nodes move to the new gpu-large node pool the same way. Upgrade at a quiet time. The nodes this affects: kubectl get nodes -l karpenter.sh/nodepool=gpu-inference -L node.kubernetes.io/instance-type",
+    "LiteLLM now scales with a HorizontalPodAutoscaler (2 to 10 replicas). While Argo CD applies the change it can run on one replica for up to a minute.",
+    "LiteLLM's Redis now requires a password. LiteLLM and its Redis restart once, one pod at a time, and the rate-limit counters start again from zero.",
+    "The router of each llm-d model that scales to zero restarts once (seconds).",
+    "Langfuse's Valkey (its queue and cache) is replaced by a new one named langfuse-valkey, with a new volume; Argo CD removes langfuse-redis and its volume. Events Langfuse received in the seconds before the upgrade and had not processed yet are not traced. Traces already stored are not affected.",
+    "Every model with shared: true restarts once (minutes for a small model): it now asks vLLM for its share of the GPU's memory (0.22) instead of 0.9. Before, a second shared model on a GPU could not start. A shared model that needs more memory than one share: remove shared: true from its file.",
+    "Only if your workloads are in a separate repository (gitops_workloads_repo_url): add a file such as README.md to its workloads/models/inference/ directory before the upgrade. The models application now reads that directory whether or not it holds a model, and Argo CD syncs nothing for a directory that is not in git. ./platformctl new-model --undeploy keeps the directory by itself.",
+    "./platformctl down now keeps the S3 model cache by default, so the next up reuses the cached weights; it asks in a terminal, and PLATFORM_DELETE_MODEL_CACHE=1 deletes the cache with the cluster. A kept cache is billed as S3 storage until you delete it."
+  ],
+  "acknowledged_replacements": []
+}

@@ -8,9 +8,9 @@ always matches what's deployed.
 ## Why this exists
 
 Models are declared as KRO custom resources — `VLLMEndpoint` (simple vLLM),
-`LLMDEndpoint` (llm-d scale tier), and `LLMDDisaggEndpoint` (llm-d prefill/decode
-disaggregation) — plus `BedrockModel` (a managed Amazon Bedrock model; a plain
-CRD, no KRO/infra). Something has to tell LiteLLM about them (`POST /model/new`) and
+`LLMDEndpoint` (llm-d scale tier), `LLMDDisaggEndpoint` (llm-d prefill/decode
+disaggregation), and `MultiNodeEndpoint` (one model over several GPU nodes) —
+plus `BedrockModel` (a managed Amazon Bedrock model; a plain CRD, no KRO/infra). Something has to tell LiteLLM about them (`POST /model/new`) and
 remove them when they're deleted.
 
 Doing that with a per-CR registration Job (the previous design) has two problems:
@@ -21,8 +21,9 @@ Doing that with a per-CR registration Job (the previous design) has two problems
 2. **KRO has no delete-hook**, so nothing deregistered a deleted model — every
    removal left a dead `/v1/models` entry.
 
-Centralizing both directions in one controller solves both: the master key stays in
-this pod only, and a Kubernetes finalizer gives us the on-delete hook.
+Centralizing both directions in one controller solves both: no model needs a
+registration Job holding the master key, and a Kubernetes finalizer gives us the
+on-delete hook.
 
 ## How it works
 
@@ -31,15 +32,16 @@ initContainer that pip-installs the kubernetes client) running
 [scripts/litellm_sync.py](scripts/litellm_sync.py) (the decisions that need no
 network are in [scripts/sync_policy.py](scripts/sync_policy.py)):
 
-1. **Watches** `vllmendpoints`, `llmdendpoints`, `llmddisaggendpoints`
-   (`kro.run/v1alpha1`) and `bedrockmodels` (one watch thread per kind), after
-   listing them all once.
+1. **Watches** `vllmendpoints`, `llmdendpoints`, `llmddisaggendpoints`,
+   `multinodeendpoints` (`kro.run/v1alpha1`) and `bedrockmodels` (one watch
+   thread per kind), after listing them all once.
 2. **Live CR in `inference`** → PATCH adds the `litellm.ai-platform/deregister`
    finalizer, then **registers** the model: LiteLLM alias = the CR name (a
    `BedrockModel` may set `spec.modelName`), upstream served-model-name =
    `spec.model`, `api_base` per tier:
    - vLLM: `http://<name>-vllm.<ns>.svc.cluster.local:8000/v1`
    - llm-d / disagg: `http://<name>-epp.<ns>.svc.cluster.local:80/v1`
+   - multi-node: `http://<name>-mn-api.<ns>.svc.cluster.local:8000/v1`
 3. **CR with `deletionTimestamp`** → remove the model's entry, then PATCH removes
    the finalizer so deletion completes. The finalizer is only dropped *after*
    LiteLLM confirms; if LiteLLM is unreachable it stays put and retries.
@@ -102,7 +104,7 @@ controller is down at the exact moment a CR is deleted, the object stays in
 Deployment's auto-restart make this self-healing in practice. To force-unstick:
 
 ```bash
-kubectl patch <vllmendpoint|llmdendpoint|llmddisaggendpoint> <name> -n <ns> \
+kubectl patch <vllmendpoint|llmdendpoint|llmddisaggendpoint|multinodeendpoint|bedrockmodel> <name> -n <ns> \
   --type=json -p='[{"op":"remove","path":"/metadata/finalizers"}]'
 ```
 

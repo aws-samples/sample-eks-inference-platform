@@ -28,24 +28,28 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 
 from dashboard import prom
+from dashboard.samples import PodSamples
 from dashboard.sources import SourceUnavailable
 
 TIMEOUT = 5                       # every LiteLLM call (s)
 MAX_BYTES = 16 * 1024 * 1024      # response size cap
 WINDOW = 300                      # traffic window (s)
+NOW_WINDOW = 60                   # the "now" rates (s)
 KEY_REFRESH = 30                  # re-read the key Secret at most this often (s)
 
 REQUESTS = "litellm_proxy_total_requests_metric"
 FAILED = "litellm_proxy_failed_requests_metric"
-LATENCY = "litellm_request_total_latency_metric"
-TOKENS = "litellm_total_tokens_metric"
+LATENCY = "litellm_request_total_latency_metric"      # the whole request, to its last token
+TTFT = "litellm_llm_api_time_to_first_token_metric"   # until the first token (streamed requests)
+TOKENS = "litellm_total_tokens_metric"                 # input + output
+OUTPUT_TOKENS = "litellm_output_tokens_metric"         # generated
 SPEND = "litellm_spend_metric"
-FAMILIES = (REQUESTS, FAILED, LATENCY, TOKENS, SPEND)
+FAMILIES = (REQUESTS, FAILED, LATENCY, TTFT, TOKENS, OUTPUT_TOKENS, SPEND)
 _COUNTERS = {REQUESTS + "_total": "requests", FAILED + "_total": "failed",
-             TOKENS + "_total": "tokens", SPEND + "_total": "spend"}
-_BUCKET = LATENCY + "_bucket"
-_SAMPLE_NAMES = set(_COUNTERS) | {_BUCKET}
-FIELDS = ("requests", "failed", "tokens", "spend")
+             TOKENS + "_total": "tokens", OUTPUT_TOKENS + "_total": "output", SPEND + "_total": "spend"}
+_HISTOGRAMS = {LATENCY + "_bucket": "buckets", TTFT + "_bucket": "ttft"}
+_SAMPLE_NAMES = set(_COUNTERS) | set(_HISTOGRAMS)
+FIELDS = ("requests", "failed", "tokens", "output", "spend")
 
 
 class LiteLLMError(Exception):
@@ -273,8 +277,9 @@ def missing_families(text: str) -> list[str]:
 
 
 def parse_metrics(text: str) -> dict[str, dict]:
-    """{requested_model: {requests, failed, tokens, spend, buckets: {le: count}}},
-    summed over all series of the model. Raises LiteLLMError if a family is
+    """{requested_model: {requests, failed, tokens, output, spend,
+    buckets: {le: count}, ttft: {le: count}}}, summed over all series of the
+    model (`buckets` is the whole request's latency). Raises LiteLLMError if a family is
     missing (renamed by a LiteLLM upgrade): zeros would look like no traffic."""
     missing = missing_families(text)
     if missing:
@@ -284,13 +289,14 @@ def parse_metrics(text: str) -> dict[str, dict]:
         model = s.labels.get("requested_model")
         if not model or math.isnan(s.value):
             continue
-        c = out.setdefault(model, {"requests": 0.0, "failed": 0.0, "tokens": 0.0, "spend": 0.0, "buckets": {}})
-        if s.name == _BUCKET:
+        c = out.setdefault(model, {f: 0.0 for f in FIELDS} | {h: {} for h in _HISTOGRAMS.values()})
+        if s.name in _HISTOGRAMS:
             try:
                 le = float(s.labels.get("le", ""))
             except ValueError:
                 continue
-            c["buckets"][le] = c["buckets"].get(le, 0.0) + s.value
+            hist = c[_HISTOGRAMS[s.name]]
+            hist[le] = hist.get(le, 0.0) + s.value
         else:
             c[_COUNTERS[s.name]] += s.value
     return out
@@ -331,61 +337,72 @@ def quantile(q: float, buckets: dict[float, float]) -> float | None:
     return prev_b
 
 
-class Traffic:
+def _ms(seconds: float | None) -> int | None:
+    return round(seconds * 1000) if seconds is not None else None
+
+
+class Traffic(PodSamples):
     """Per-pod scrape windows and the per-model figures computed from them.
     Thread-safe; used by the `litellm-metrics` source only."""
 
     def __init__(self, window: float = WINDOW):
-        self.window = window
-        self._pods: dict[str, list[tuple[float, dict]]] = {}
-        self._lock = threading.Lock()
-
-    def add(self, pod: str, at: float, per_model: dict) -> None:
-        with self._lock:
-            samples = self._pods.setdefault(pod, [])
-            samples.append((at, per_model))
-            # keep the window plus the newest sample before it
-            while len(samples) > 2 and samples[1][0] <= at - self.window:
-                samples.pop(0)
-
-    def retain(self, pods: set[str]) -> None:
-        with self._lock:
-            for p in set(self._pods) - pods:
-                del self._pods[p]
+        super().__init__(window)
 
     def figures(self) -> dict[str, dict] | None:
-        """{model: {rpm, p50, p95, tps, errPct, spendHr}}, or None while no pod
-        has two samples yet (warming up)."""
-        with self._lock:
-            pods = {p: list(s) for p, s in self._pods.items() if len(s) >= 2}
+        """{model: {rpm, p50, p95, ttftP50, ttftP95, tps, inTps, errPct,
+        spendHr, rpmNow, tpsNow}}, or None while no pod has two samples yet
+        (warming up). The window is the last `window` s (5 min); rpmNow and
+        tpsNow the last NOW_WINDOW s. p50/p95: whole request, ms; ttft*:
+        first token, ms; tps: generated tokens/s; inTps: input tokens/s;
+        errPct: None without requests."""
+        pods = self.paired()
         if not pods:
             return None
-        elapsed = max(s[-1][0] - s[0][0] for s in pods.values())
+        inc, elapsed = _accumulate(pods, None)
         if elapsed <= 0:
             return None
-        inc: dict[str, dict] = {}
-        for samples in pods.values():
-            for (_, prev), (_, cur) in zip(samples, samples[1:]):
-                for model, c in cur.items():
-                    p = prev.get(model) or {}          # new model on a known pod counts from 0
-                    acc = inc.setdefault(model, {f: 0.0 for f in FIELDS} | {"buckets": {}})
-                    for f in FIELDS:
-                        acc[f] += _increase(p.get(f, 0.0), c[f])
-                    pb = p.get("buckets") or {}
-                    for le, v in c["buckets"].items():
-                        acc["buckets"][le] = acc["buckets"].get(le, 0.0) + _increase(pb.get(le, 0.0), v)
+        newest = max(s[-1][0] for s in pods.values())
+        now_inc, now_elapsed = _accumulate(pods, newest - NOW_WINDOW)
         out = {}
         for model, a in inc.items():
-            p50, p95 = quantile(0.5, a["buckets"]), quantile(0.95, a["buckets"])
+            now = now_inc.get(model)
             out[model] = {
                 "rpm": round(a["requests"] / elapsed * 60, 1),
-                "p50": round(p50 * 1000) if p50 is not None else None,
-                "p95": round(p95 * 1000) if p95 is not None else None,
-                "tps": round(a["tokens"] / elapsed, 1),
-                "errPct": round(a["failed"] / a["requests"] * 100, 1) if a["requests"] > 0 else 0,
+                # the whole request (a long streamed answer is one slow request)
+                "p50": _ms(quantile(0.5, a["buckets"])), "p95": _ms(quantile(0.95, a["buckets"])),
+                # what a user waits for before the answer starts
+                "ttftP50": _ms(quantile(0.5, a["ttft"])), "ttftP95": _ms(quantile(0.95, a["ttft"])),
+                # generated tokens; input (prompts, re-sent context) apart
+                "tps": round(a["output"] / elapsed, 1),
+                "inTps": round(max(0.0, a["tokens"] - a["output"]) / elapsed, 1),
+                "errPct": round(a["failed"] / a["requests"] * 100, 1) if a["requests"] > 0 else None,
                 "spendHr": a["spend"] / elapsed * 3600,
+                "rpmNow": round(now["requests"] / now_elapsed * 60, 1) if now and now_elapsed > 0 else 0.0,
+                "tpsNow": round(now["output"] / now_elapsed, 1) if now and now_elapsed > 0 else 0.0,
             }
         return out
+
+
+def _accumulate(pods: dict[str, list[tuple[float, dict]]], since: float | None) -> tuple[dict, float]:
+    """Per-model increases over the sample pairs ending after `since` (all
+    when None), and the longest time those pairs span on one pod."""
+    inc: dict[str, dict] = {}
+    elapsed = 0.0
+    for samples in pods.values():
+        pairs = [(a, b) for a, b in zip(samples, samples[1:]) if since is None or b[0] > since]
+        if pairs:
+            elapsed = max(elapsed, pairs[-1][1][0] - pairs[0][0][0])
+        for (_, prev), (_, cur) in pairs:
+            for model, c in cur.items():
+                p = prev.get(model) or {}          # new model on a known pod counts from 0
+                acc = inc.setdefault(model, {f: 0.0 for f in FIELDS} | {h: {} for h in _HISTOGRAMS.values()})
+                for f in FIELDS:
+                    acc[f] += _increase(p.get(f, 0.0), c.get(f, 0.0))
+                for h in _HISTOGRAMS.values():
+                    prev_h = p.get(h) or {}
+                    for le, v in (c.get(h) or {}).items():
+                        acc[h][le] = acc[h].get(le, 0.0) + _increase(prev_h.get(le, 0.0), v)
+    return inc, elapsed
 
 
 def litellm_pods(pods: list[dict], namespace: str, selector: str) -> list[tuple[str, str]]:

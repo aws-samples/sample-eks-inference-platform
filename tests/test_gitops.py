@@ -4,6 +4,8 @@ must never place the token on a kubectl argv (readable via /proc/<pid>/cmdline).
 import base64
 import json
 
+import pytest
+
 from recommend_instance import gitops
 
 
@@ -57,9 +59,10 @@ class TestHfTokenSecret:
         assert calls == []  # prints a manual fallback; never shells the token
 
 
-class TestArgocdSyncRefreshesAppSet:
-    """Deploy/undeploy ask the workloads-models ApplicationSet to re-read git, so a
-    namespace's first model (no models-<ns> app yet) does not wait ~5 minutes."""
+class TestArgocdSync:
+    """Deploy/undeploy ask Argo CD to sync the app at the pushed commit. The
+    models Application always exists (a list generator since v2026.12.2), so
+    there is no ApplicationSet to refresh first."""
 
     def _capture(self, monkeypatch, patch_rc=0, patch_err=""):
         calls = []
@@ -74,24 +77,53 @@ class TestArgocdSyncRefreshesAppSet:
         monkeypatch.setattr(gitops, "_run", fake_run)
         return calls
 
-    def _annotations(self, calls):
-        return [a for a in calls if a[:3] == ["kubectl", "annotate", "applicationset"]]
-
-    def test_models_app_requests_refresh_before_sync(self, monkeypatch, capsys):
+    @pytest.mark.parametrize("app", ["models-inference", gitops.ARGOCD_SCALE_MODELS_APP])
+    def test_the_sync_is_pinned_to_the_pushed_commit_and_prunes(self, monkeypatch, capsys, app):
         calls = self._capture(monkeypatch)
+        gitops._argocd_sync("/repo", gitops._palette(False), app)
+        (patch,) = [a for a in calls if a[:2] == ["kubectl", "patch"]]
+        assert patch[2:4] == ["application", app]
+        assert json.loads(patch[patch.index("-p") + 1])["operation"]["sync"] == {"prune": True, "revision": "abc1234"}
+        assert not [a for a in calls if "applicationset" in a]
+        assert "sync triggered" in capsys.readouterr().out
+
+    def test_an_application_that_is_not_there_yet_is_said_plainly(self, monkeypatch, capsys):
+        self._capture(monkeypatch, patch_rc=1, patch_err='applications.argoproj.io "models-inference" not found')
         gitops._argocd_sync("/repo", gitops._palette(False), "models-inference")
-        ann = self._annotations(calls)
-        assert ann and ann[0][3] == "workloads-models"
-        assert "argocd.argoproj.io/application-set-refresh=true" in ann[0]
-        assert calls.index(ann[0]) < next(i for i, a in enumerate(calls) if a[:2] == ["kubectl", "patch"])
+        out = capsys.readouterr().out
+        assert "does not exist" in out and "./platformctl status" in out
 
-    def test_first_model_message_says_now(self, monkeypatch, capsys):
-        self._capture(monkeypatch, patch_rc=1, patch_err='applications.argoproj.io "models-team-x" not found')
-        gitops._argocd_sync("/repo", gitops._palette(False), "models-team-x")
-        assert "refresh requested" in capsys.readouterr().out
 
-    def test_scale_models_app_does_not_touch_the_appset(self, monkeypatch):
-        calls = self._capture(monkeypatch)
-        gitops._argocd_sync("/repo", gitops._palette(False), gitops.ARGOCD_SCALE_MODELS_APP)
-        assert not self._annotations(calls)
 
+class TestTheModelsDirectoryStaysInGit:
+    """Git keeps no empty directory, and Argo CD syncs nothing for an
+    application whose directory is not in git: the last model removed would
+    keep running. --undeploy leaves a file behind when it removes the last one
+    (the platform's repository ships it; a separate workloads repository may
+    not have it)."""
+
+    def test_the_last_model_removed_leaves_the_keep_file(self, tmp_path):
+        d = tmp_path / "workloads/models/inference"
+        d.mkdir(parents=True)                                   # the model file is already removed
+        rel = gitops._keep_dir_in_git(str(tmp_path), "workloads/models/inference/qwen.yaml")
+        assert rel == "workloads/models/inference/README.md"
+        assert (d / "README.md").read_text() == gitops.KEEP_FILE_TEXT
+        assert not gitops.KEEP_FILE.endswith((".yaml", ".yml", ".json"))    # Argo CD must not read it
+
+    def test_a_directory_git_already_dropped_is_made_again(self, tmp_path):
+        rel = gitops._keep_dir_in_git(str(tmp_path), "workloads/models/inference/qwen.yaml")
+        assert rel and (tmp_path / rel).is_file()
+
+    @pytest.mark.parametrize("other", ["README.md", "llama.yaml"])
+    def test_a_directory_that_still_has_a_file_is_left_alone(self, tmp_path, other):
+        d = tmp_path / "workloads/models/inference"
+        d.mkdir(parents=True)
+        (d / other).write_text("kept")
+        assert gitops._keep_dir_in_git(str(tmp_path), "workloads/models/inference/qwen.yaml") is None
+        assert sorted(f.name for f in d.iterdir()) == [other] and (d / other).read_text() == "kept"
+
+    def test_the_keep_file_is_committed_with_the_removal(self):
+        # (_git_commit_push itself is closed to tests: tests/conftest.py.)
+        model, keep = "workloads/models/inference/qwen.yaml", "workloads/models/inference/README.md"
+        assert gitops._commit_paths(model, keep) == [model, keep]
+        assert gitops._commit_paths(model, None) == [model]

@@ -16,8 +16,8 @@ The demo runs the same four GPUs with the same traffic twice:
   prompt prefix and sends the request there. Each manual and each
   conversation stays on the GPU that already has it in cache.
 
-**What the audience sees.** Prism, llm-d's benchmark viewer, shows the two
-runs side by side as the request rate goes up. Look at three curves:
+**What the audience sees.** A table with the two runs side by side, one row
+per request rate, as the rate goes up. Look at three columns:
 - time to first token, which is how long a user waits before the answer
   starts;
 - output tokens per second;
@@ -30,7 +30,7 @@ runs side by side as the request rate goes up. Look at three curves:
 | Model | `Qwen/Qwen3-8B` on 4 replicas, one NVIDIA L4 each (g6.2xlarge), an `LLMDEndpoint` with `routingProfile: prefix` |
 | Load | [inference-perf](https://github.com/kubernetes-sigs/inference-perf) v0.7.0 (the harness llm-d-benchmark uses), llm-d-benchmark's `shared_prefix_multi_turn_chat` workload: 8 system prompts x 6 conversations, 150-token questions and answers, 1, 2, 3, 4 requests/s for 60 s each |
 | Results | Benchmark Report v0.2 files on a 5 GiB volume, with vLLM's prefix-cache hit rate per stage from the platform's autoscaling Prometheus |
-| Viewer | [Prism](https://github.com/llm-d/llm-d-prism) v1.0.0 in the cluster, reached with `kubectl port-forward` |
+| Comparison | A side-by-side table printed by the script and written to `prefix-cache-results-<run id>.md` in the current directory |
 
 Everything is Apache-2.0. The benchmark takes about 15 minutes for both runs.
 
@@ -38,9 +38,9 @@ Everything is Apache-2.0. The benchmark takes about 15 minutes for both runs.
 covers the model start (about 10 minutes), one benchmark, and showing the
 results. Remove the model afterwards (last step).
 
-**Security.** Prism has no login. It gets a ClusterIP Service and a
-NetworkPolicy that lets no other pod in, and you open it through `kubectl
-port-forward`, which listens on 127.0.0.1 only. Do not add an Ingress for it.
+**Security.** Nothing the demo creates is reachable from outside the cluster:
+the `direct` Service is a ClusterIP Service, and the only pods it starts are
+the two benchmark Jobs.
 
 ## Before the demo (about 15 minutes)
 
@@ -75,8 +75,8 @@ port-forward`, which listens on 127.0.0.1 only. Do not add an Ingress for it.
    ```
 
 3. Optional but recommended: run the benchmark once before the audience
-   arrives (next section). Prism keeps every run, so the charts are ready even
-   if the live run is cut short.
+   arrives (next section). Its Markdown results file stays in your directory,
+   so you have numbers to show even if the live run is cut short.
 
 ## The demo
 
@@ -94,23 +94,28 @@ port-forward`, which listens on 127.0.0.1 only. Do not add an Ingress for it.
    - runs inference-perf against that Service, then against the router. Both
      runs have the same workload shape and fresh random prompts, so neither
      benefits from the other's cache;
-   - prints a side-by-side table and starts Prism.
+   - prints a side-by-side table and writes the same comparison to
+     `prefix-cache-results-<run id>.md` in the current directory.
 
    Add `--restart` to restart the vLLM pods between the two runs. That makes
    both runs start with empty caches, and adds a model reload of a few
    minutes.
 
-2. **Open Prism:**
+2. **Read the results.** The table has one row per request rate (QPS) and,
+   for each measure, a `direct` column (Kubernetes Service, round robin) next
+   to a `router` column (llm-d router, prefix-cache aware):
 
-   ```bash
-   kubectl port-forward -n demo-bench svc/prism 8080:8080
-   open http://localhost:8080
-   ```
+   | Column | What it is | Better |
+   |---|---|---|
+   | TTFT p50 / p99 | time to first token, median and 99th percentile, in seconds | lower |
+   | output tok/s | output tokens per second across all replicas | higher |
+   | cache hit | vLLM's prefix-cache hit rate during that stage, all replicas | higher |
 
-   In the dashboard, pick the two runs, "llm-d router (prefix-cache aware)"
-   and "Kubernetes Service (round robin)". Plot time to first token (p50 and
-   p99) and output tokens per second against the request rate, and show the
-   prefix-cache hit rate.
+   A `-` (terminal) or `—` (Markdown) means the value was not measured, for
+   example when Prometheus had no data for the hit rate. Open the Markdown
+   file in any viewer (or paste it into a slide or an issue) to show it.
+   The full Benchmark Report v0.2 files of each run stay on the results
+   volume under `/results/<run id>/<target>/` until `cleanup`.
 
 3. **Talking points:**
    - **Same GPUs, same model, same traffic.** The only difference is who

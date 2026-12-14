@@ -1,0 +1,5 @@
+# The rule set CI enforces (ruff check, blocking). Explicit, so a newer ruff
+# that enables more rules by default checks the same thing: pyflakes (F) and
+# pycodestyle's errors (E4 imports, E7 statements, E9 syntax/IO).
+[lint]
+select = ["E4", "E7", "E9", "F"]

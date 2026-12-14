@@ -92,7 +92,7 @@ spec:
             kubernetes.io/arch: amd64
           containers:
             - name: reconcile
-              image: alpine/k8s:1.37.2   # bundles kubectl; already used in-repo
+              image: alpine/k8s:1.37.4   # bundles kubectl; already used in-repo
               command: ["/bin/sh", "-c"]
               args:
                 - |

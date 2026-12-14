@@ -4,6 +4,10 @@
 // JSON, every HTML string the page assigned to innerHTML (plus the hrefs it
 // built), so tests/test_dash_ui.py can check that data never reaches the
 // page unescaped. No network: fetch and EventSource never answer.
+// Optional `script` (JavaScript run in the page's context afterwards) drives a
+// scenario: `__step(sections)` applies a stream update and renders, `__out`
+// collects results, and `written` entries carry `op: "append"` for HTML added
+// with insertAdjacentHTML (a patch, not a rewrite).
 'use strict';
 const fs = require('fs');
 const vm = require('vm');
@@ -23,6 +27,14 @@ function element(id) {
     value: '',
     style: {},
     dataset: {},
+    hidden: false,
+    scrollTop: 0,
+    scrollHeight: 0,
+    clientHeight: 0,
+    insertAdjacentHTML(pos, v) {
+      el._html += String(v);
+      written.push({ id, html: String(v), op: 'append' });
+    },
     classList: { add() {}, remove() {}, contains: () => false, toggle() {} },
     setAttribute() {},
     getAttribute: () => null,
@@ -70,6 +82,7 @@ const ctx = {
   EventSource,
   setInterval: () => 0,
   setTimeout: () => 0,
+  clearInterval() {},
   clearTimeout() {},
   requestAnimationFrame: () => 0,
   alert() {},
@@ -90,6 +103,8 @@ vm.createContext(ctx);
 vm.runInContext(script, ctx, { filename: 'cluster-topology.html' });
 ctx.__input = input;
 ctx.__keys = null;
+ctx.__result = null;
+ctx.written = written;
 vm.runInContext(
   `
   var __keys;
@@ -101,7 +116,17 @@ vm.runInContext(
   for (const n of D.nodes || []) openNode(n.name);
   for (const t of D.teams || []) openTeam(t.name);
   doSearch(__input.search || '');
+  var __out = {};
+  function __step(sections) {
+    applySections(sections, false);
+    renderAll();
+  }
+  if (__input.script) {
+    written.length = 0;
+    eval(__input.script);
+  }
+  __result = __out;
 `,
   ctx,
 );
-process.stdout.write(JSON.stringify({ written, keys: ctx.__keys }));
+process.stdout.write(JSON.stringify({ written, keys: ctx.__keys, out: ctx.__result }));

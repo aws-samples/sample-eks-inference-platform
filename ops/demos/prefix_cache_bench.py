@@ -11,15 +11,13 @@ workload, many support chats that share long system prompts:
 
 The load is inference-perf (kubernetes-sigs, the harness llm-d-benchmark
 uses) with the shared-prefix multi-turn chat workload from llm-d-benchmark's
-profiles. Results are Benchmark Report v0.2 files on a volume that Prism
-(llm-d's benchmark viewer) reads.
+profiles. Each run's results are Benchmark Report v0.2 files on a results
+volume; the script compares the two runs in a table, printed in the terminal
+and written to a Markdown file in the current directory.
 
   ./ops/demos/prefix_cache_bench.py run --model <LLMDEndpoint name>
-  ./ops/demos/prefix_cache_bench.py prism      # (re)start Prism on the results
   ./ops/demos/prefix_cache_bench.py cleanup    # remove everything it created
 
-Prism has no login: it gets a ClusterIP Service only and a NetworkPolicy that
-admits no other pod; reach it with `kubectl port-forward` (binds 127.0.0.1).
 Needs kubectl pointed at the cluster. See docs/demos/prefix-cache-routing.md.
 """
 
@@ -39,7 +37,6 @@ MODEL_NS = "inference"
 PVC = "prefix-cache-results"
 PROM_URL = "http://autoscaling-prometheus.inference.svc.cluster.local:9090"
 INFERENCE_PERF_IMAGE = "quay.io/inference-perf/inference-perf:v0.7.0"
-PRISM_IMAGE = "ghcr.io/llm-d/llm-d-prism:v1.0.0"
 LABELS = {"app.kubernetes.io/part-of": "prefix-cache-demo"}
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME_RX = re.compile(r"^[a-z0-9]([-a-z0-9]{0,50}[a-z0-9])?$")
@@ -151,42 +148,6 @@ def bench_job(*, name: str, config_map: str, env: dict) -> dict:
     }
 
 
-def prism_objects(replicas: int = 1) -> list[dict]:
-    sel = {"app.kubernetes.io/name": "prism"}
-    deploy = {
-        "apiVersion": "apps/v1", "kind": "Deployment", "metadata": _meta("prism", **sel),
-        "spec": {
-            "replicas": replicas, "selector": {"matchLabels": sel},
-            # one pod on the ReadWriteOnce results volume at a time
-            "strategy": {"type": "Recreate"},
-            "template": {
-                "metadata": {"labels": {**LABELS, **sel}},
-                "spec": {
-                    "automountServiceAccountToken": False,
-                    "securityContext": {"runAsNonRoot": True, "runAsUser": 1000, "runAsGroup": 1000},
-                    "containers": [{
-                        "name": "prism", "image": PRISM_IMAGE,
-                        "env": [{"name": "PORT", "value": "8080"}, {"name": "PRISM_LOCAL_DIR", "value": "/results"}],
-                        "ports": [{"name": "http", "containerPort": 8080}],
-                        "readinessProbe": {"httpGet": {"path": "/", "port": "http"}, "periodSeconds": 10},
-                        "resources": {"requests": {"cpu": "200m", "memory": "512Mi"}, "limits": {"memory": "1Gi"}},
-                        "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
-                        "volumeMounts": [{"name": "results", "mountPath": "/results", "readOnly": True}],
-                    }],
-                    "volumes": [{"name": "results", "persistentVolumeClaim": {"claimName": PVC, "readOnly": True}}],
-                },
-            },
-        },
-    }
-    svc = {"apiVersion": "v1", "kind": "Service", "metadata": _meta("prism"),
-           "spec": {"type": "ClusterIP", "selector": sel, "ports": [{"name": "http", "port": 8080, "targetPort": "http"}]}}
-    # No login in Prism: no other pod may reach it. kubectl port-forward still
-    # works (it enters the pod's own network namespace).
-    netpol = {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": _meta("prism-deny-ingress"),
-              "spec": {"podSelector": {"matchLabels": sel}, "policyTypes": ["Ingress"], "ingress": []}}
-    return [deploy, svc, netpol]
-
-
 def base_objects() -> list[dict]:
     ns = {"apiVersion": "v1", "kind": "Namespace", "metadata": _meta(NS, None)}
     pvc = {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": _meta(PVC),
@@ -212,6 +173,36 @@ def table(rows: dict[str, list[dict]]) -> str:
                      f"{f(d['out_tok_s'], 'n'):>8} {f(r['out_tok_s'], 'n'):>8} | "
                      f"{f(d['hit'], 'pct'):>8} {f(r['hit'], 'pct'):>8}")
     return "\n".join(lines)
+
+
+def markdown_report(rows: dict[str, list[dict]], *, model: str, facts: dict, run_id: str) -> str:
+    """The same comparison as table(), as a Markdown document to keep or share."""
+    def f(v, kind):
+        if v is None:
+            return "—"
+        return {"s": f"{v:.2f} s", "n": f"{v:.0f}", "pct": f"{v:.0%}", "q": f"{v:g}"}[kind]
+    lines = [f"# Prefix-cache routing: {model}, run {run_id}", "",
+             f"{facts.get('replicas', '?')} replicas of {facts.get('served_model') or '?'} on "
+             f"{facts.get('accelerator') or '?'} ({facts.get('instance_type') or '?'}), "
+             f"vLLM {facts.get('vllm_version') or '?'}, llm-d router {facts.get('router_version') or '?'}.", "",
+             "direct = Kubernetes Service (round robin); router = llm-d router (prefix-cache aware).", "",
+             "| QPS | TTFT p50 direct | TTFT p50 router | TTFT p99 direct | TTFT p99 router "
+             "| output tok/s direct | output tok/s router | cache hit direct | cache hit router |",
+             "|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    for d, r in zip(rows.get("direct", []), rows.get("router", [])):
+        lines.append(f"| {f(d['rate'], 'q')} | {f(d['ttft_p50'], 's')} | {f(r['ttft_p50'], 's')} | "
+                     f"{f(d['ttft_p99'], 's')} | {f(r['ttft_p99'], 's')} | "
+                     f"{f(d['out_tok_s'], 'n')} | {f(r['out_tok_s'], 'n')} | "
+                     f"{f(d['hit'], 'pct')} | {f(r['hit'], 'pct')} |")
+    return "\n".join(lines) + "\n"
+
+
+def write_report(text: str, run_id: str, directory: str = ".") -> str:
+    """Write the Markdown comparison next to where the script was started."""
+    path = os.path.join(directory, f"prefix-cache-results-{run_id}.md")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return path
 
 
 # --------------------------------------------------------------------------- #
@@ -259,7 +250,6 @@ def run(a: argparse.Namespace) -> int:
         f"{facts['accelerator'] or '?'} ({facts['instance_type']}), vLLM {facts['vllm_version']}")
     run_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     apply(*base_objects(), direct_service(a.model))
-    kubectl("scale", "deployment/prism", "-n", NS, "--replicas=0", check=False)   # frees the volume
     with open(os.path.join(HERE, "prefix_cache_report.py"), encoding="utf-8") as fh:
         report_py = fh.read()
     rows: dict[str, list[dict]] = {}
@@ -291,16 +281,9 @@ def run(a: argparse.Namespace) -> int:
             raise SystemExit(f"{target} run failed (job {name})")
         rows[target] = [json.loads(line.split("RESULT ", 1)[1]) for line in logs.splitlines() if "RESULT " in line]
     print("\n" + table(rows) + "\n")
-    start_prism()
+    path = write_report(markdown_report(rows, model=a.model, facts=facts, run_id=run_id), run_id)
+    log(f"results written to {path}")
     return 0
-
-
-def start_prism() -> None:
-    apply(*base_objects(), *prism_objects())
-    kubectl("rollout", "status", "deployment/prism", "-n", NS, "--timeout=300s", timeout=330)
-    log("Prism is up. Open it with:\n\n"
-        f"  kubectl port-forward -n {NS} svc/prism 8080:8080\n  open http://localhost:8080\n\n"
-        "and pick the two runs (llm-d router, Kubernetes Service) in the dashboard.")
 
 
 def cleanup(a: argparse.Namespace) -> int:
@@ -315,7 +298,7 @@ def cleanup(a: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("run", help="benchmark direct vs router, then start Prism")
+    r = sub.add_parser("run", help="benchmark direct vs router and compare them")
     r.add_argument("--model", required=True, help="LLMDEndpoint name (namespace inference)")
     r.add_argument("--groups", type=int, default=DEFAULTS["groups"], help="distinct system prompts (products)")
     r.add_argument("--users-per-group", type=int, default=DEFAULTS["users_per_group"],
@@ -328,15 +311,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--seed", type=int, default=DEFAULTS["seed"])
     r.add_argument("--restart", action="store_true",
                    help="restart the vLLM pods between the runs (empty caches; reloads the model)")
-    sub.add_parser("prism", help="(re)start Prism on the results volume")
     c = sub.add_parser("cleanup", help="delete the demo namespace and the direct Service")
     c.add_argument("--model", default="", help="LLMDEndpoint name whose <name>-direct Service to delete")
     a = ap.parse_args(argv)
     if a.cmd == "run":
         return run(a)
-    if a.cmd == "prism":
-        start_prism()
-        return 0
     return cleanup(a)
 
 

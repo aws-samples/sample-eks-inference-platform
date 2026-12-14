@@ -30,13 +30,19 @@ variable "shared_config" {
 }
 
 variable "cluster_endpoint_public_access_cidrs" {
-  description = "CIDR allowlist for the EKS PUBLIC API endpoint. Required (and must be scoped — never 0.0.0.0/0) whenever the public endpoint is enabled (cluster_config.private_eks_cluster = false, the laptop-provisioning default). Set to your operator/office/VPN egress ranges, e.g. [\"203.0.113.10/32\"]. Ignored for private-only clusters."
+  description = "CIDR allowlist for the EKS PUBLIC API endpoint. Required (and must be scoped: ranges of /16 or narrower, never 0.0.0.0/0) whenever the public endpoint is enabled (cluster_config.private_eks_cluster = false, the laptop-provisioning default). Set to your operator/office/VPN egress ranges, e.g. [\"203.0.113.10/32\"]. Ignored for private-only clusters."
   type        = list(string)
   default     = []
 
   validation {
-    condition     = !contains(var.cluster_endpoint_public_access_cidrs, "0.0.0.0/0")
-    error_message = "Refusing 0.0.0.0/0 on the EKS public API endpoint. Scope it to your operator IP/CIDR range(s), or use a private endpoint (cluster_config.private_eks_cluster = true)."
+    # A literal 0.0.0.0/0 is not the only way to expose the API: 0.0.0.0/1 +
+    # 128.0.0.0/1 covers the same internet. Require valid CIDRs no broader
+    # than /16 (operator IPs are normally /32, an office/VPN range a /24).
+    condition = alltrue([
+      for c in var.cluster_endpoint_public_access_cidrs :
+      can(cidrnetmask(c)) && try(tonumber(element(split("/", c), 1)) >= 16, false)
+    ])
+    error_message = "Use valid CIDR ranges no broader than /16 for the EKS public API endpoint (for example 203.0.113.10/32), or use a private endpoint (cluster_config.private_eks_cluster = true)."
   }
 }
 
@@ -71,7 +77,7 @@ variable "gitops_revision" {
 }
 
 variable "gitops_workloads_repo_url" {
-  description = "Git repository URL for the SELF-SERVICE WORKLOADS (models/, teams/, scale-models/). Leave empty (default) to keep workloads in the same repo as the platform (gitops_repo_url) — simplest, single-repo. Set this to a separate repo to keep model and team changes apart from the platform's own code. Write access to it is operator access (a commit there deploys models and sets every team's budget): do not give it to the teams that use the platform. See workloads/models/README.md."
+  description = "Git repository URL for the WORKLOADS (models/, teams/, scale-models/), which operators commit to. Leave empty (default) to keep workloads in the same repo as the platform (gitops_repo_url) — simplest, single-repo. Set this to a separate repo to keep model and team changes apart from the platform's own code. Write access to it is operator access (a commit there deploys models and sets every team's budget): do not give it to the teams that use the platform. See workloads/models/README.md."
   type        = string
   default     = ""
 }
@@ -144,4 +150,9 @@ variable "ack_service_controllers" {
   description = "ACK controllers to self-install via Helm when eks_capabilities = false AND cluster_config.capabilities.ack = true (mirrors what the managed ACK capability would provide, gated on the same flag). Map of AWS service name (e.g. \"s3\", \"rds\", \"ec2\", \"iam\") to the IAM policy ARNs that controller needs (see each service's ACK 'recommended-policy-arn'). Each entry installs oci://public.ecr.aws/aws-controllers-k8s/<svc>-chart into the ack-system namespace with an IRSA role bound to its ack-<svc>-controller ServiceAccount. Empty map installs nothing (ack has no self-managed effect). Ignored when eks_capabilities = true."
   type        = map(list(string))
   default     = {}
+}
+variable "adopt_model_cache_bucket" {
+  description = "Set by platformctl up (TF_VAR_adopt_model_cache_bucket) when the environment's S3 model cache bucket exists but is not in the state: it was kept by platformctl down, and is imported again instead of being created."
+  type        = bool
+  default     = false
 }

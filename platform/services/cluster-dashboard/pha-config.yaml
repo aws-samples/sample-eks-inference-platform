@@ -3,8 +3,8 @@
 # Mounted as env vars on event-watcher and inherited by every
 # Investigator/Remediator Job it spawns. The cluster-dashboard
 # (which hosts the approvals UI and creates the Remediator Job) reads
-# PYTHON_IMAGE and KUBECTL_VERSION from here; its other settings
-# (APPROVAL_EXPIRY_HOURS, ...) are env values in manifests.yaml.
+# PYTHON_IMAGE, KUBECTL_VERSION and KIRO_CLI_VERSION from here; its other
+# settings (APPROVAL_EXPIRY_HOURS, ...) are env values in manifests.yaml.
 #
 # To change config:
 # - Edit values here, push, ArgoCD applies.
@@ -100,7 +100,10 @@ data:
   # Versions for the Investigator and Remediator Jobs. The event watcher and
   # the dashboard read them when their pod starts and create the Jobs with
   # them, so a change here reaches new Jobs once those two pods have restarted.
-  KIRO_CLI_VERSION: "latest"          # kiro.dev installer fetches latest by default
+  # Kiro CLI, installed into each Job with the upstream installer. Pin a
+  # release so a new upstream build cannot change what the agent runs; use
+  # "latest" only when you deliberately want the current stable release.
+  KIRO_CLI_VERSION: "3.10.1"
   # kubectl, fetched from dl.k8s.io/release/<version>/. Within one minor of the
   # cluster's Kubernetes version (kubernetes_version in the tfvars); the same
   # release as the alpine/k8s image the rest of the platform uses.

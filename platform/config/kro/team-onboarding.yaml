@@ -257,7 +257,7 @@ spec:
               serviceAccountName: team-onboarding
               containers:
                 - name: onboard
-                  image: alpine/k8s:1.37.2
+                  image: alpine/k8s:1.37.4
                   command: ["bash", "-c"]
                   args:
                     - |

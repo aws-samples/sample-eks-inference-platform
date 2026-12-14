@@ -1,10 +1,10 @@
 terraform {
-  required_version = ">= 1.5.7"
+  required_version = ">= 1.7.0" # import blocks with for_each (the kept model cache)
 
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "~> 6.73.0"
+      version = "~> 6.75.0"
     }
     kubernetes = {
       source  = "hashicorp/kubernetes"
@@ -17,7 +17,7 @@ terraform {
     }
     kubectl = {
       source  = "alekc/kubectl"
-      version = "3.0.1"
+      version = "3.0.3"
     }
     null = {
       source  = "hashicorp/null"

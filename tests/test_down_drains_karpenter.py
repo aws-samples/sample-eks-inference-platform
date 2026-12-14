@@ -177,3 +177,20 @@ def test_drain_forces_as_soon_as_it_stops_progressing(tmp_path):
     assert r.returncode == 0 and "done" in r.stdout, r.stderr
     assert "stopped progressing" in r.stdout and "1 nodeclaims, 1 pods left" in r.stdout
     assert "aws ec2 terminate-instances --region eu-central-1 --instance-ids i-0abc123" in calls
+
+
+def test_a_wait_is_bounded_by_the_clock_not_by_its_sleeps(tmp_path):
+    """The waits counted only their sleeps toward the limit: with a slow probe
+    (an EKS token and a kubectl per node each round), a "300 s" drain wait ran
+    for over two hours (Stockholm, 2026-12-06). With no sleep at all it never
+    ended. The limit is wall-clock time now."""
+    import time
+    slow = tmp_path / "kubectl"
+    slow.write_text("#!/bin/bash\nsleep 1\necho 'nodeclaim.karpenter.sh/x'\n")
+    slow.chmod(0o755)
+    script = ("set -euo pipefail\n" + _functions("_karpenter_nodeclaims_gone")
+              + "_karpenter_nodeclaims_gone e2e 3 0 || echo timed-out\n")
+    t0 = time.monotonic()
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
+                       env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"})
+    assert "timed-out" in r.stdout and time.monotonic() - t0 < 10, (r.stdout, r.stderr)

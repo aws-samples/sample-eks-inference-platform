@@ -5,7 +5,7 @@
 # in exactly one namespace, and NO cluster-scoped resource:
 #
 #   ai-platform-workloads   workloads/models/inference, workloads/scale-models
-#                           -> VLLMEndpoint, LLMDEndpoint, LLMDDisaggEndpoint,
+#                           -> VLLMEndpoint, LLMDEndpoint, LLMDDisaggEndpoint, MultiNodeEndpoint,
 #                              BedrockModel   in `inference`
 #   ai-platform-teams       workloads/teams
 #                           -> AITeam         in `ai-platform`
@@ -85,6 +85,8 @@ spec:
       kind: LLMDEndpoint
     - group: kro.run
       kind: LLMDDisaggEndpoint
+    - group: kro.run
+      kind: MultiNodeEndpoint
     # Amazon Bedrock enrollment (platformctl new-model --source bedrock).
     - group: bedrock.ai-platform
       kind: BedrockModel

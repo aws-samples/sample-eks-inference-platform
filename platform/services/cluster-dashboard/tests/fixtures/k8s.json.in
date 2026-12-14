@@ -562,6 +562,9 @@
  "/apis/kro.run/v1alpha1/namespaces/inference/llmddisaggendpoints": {
   "items": []
  },
+ "/apis/kro.run/v1alpha1/namespaces/inference/multinodeendpoints": {
+  "items": []
+ },
  "/apis/kro.run/v1alpha1/namespaces/inference/llmdendpoints": {
   "items": [
    {

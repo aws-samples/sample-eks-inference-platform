@@ -27,9 +27,15 @@ spec:
   # minVramPerGpuGiB: 0       # Min per-GPU VRAM in GiB (Karpenter hint). 0 = no floor.
   #                           # Set this to exclude T4 (16 GB) if you need L4/A10G (24+) —
   #                           # `platformctl new-model` emits the right value automatically.
-  # vllmImage: the vLLM version is platform-wide (vllm_image_tag in
-  #   terraform/30.eks/30.cluster/locals.tf). This field is only a fallback for a
-  #   cluster without the platform-config ConfigMap; setting it has no effect otherwise.
+  # The vLLM version is platform-wide (vllm_image_tag in
+  #   terraform/30.eks/30.cluster/locals.tf). Do not set vllmImage: it has no effect.
+  # image: "vllm/vllm-openai:<tag>"   # This model's own serving image, e.g. a vendor
+  #                                   # build for an architecture no vLLM release has yet.
+  # dataParallelSize: 1       # vLLM engine replicas inside the pod (GPUs = TP x PP x DP)
+  # expertParallel: false     # MoE: spread the experts over the GPUs (--enable-expert-parallel)
+  # quantization: fp8         # vLLM quantizes an unquantized checkpoint while loading
+  # kvCacheDtype: fp8         # KV-cache precision (--kv-cache-dtype)
+  # reasoningParser: ""       # model-family reasoning parser (--reasoning-parser)
 #
 # Unsure what size GPU / how many GPUs your model needs?
 # Run: ./platformctl new-model org/model-id --seq 8192 --users 4

@@ -23,6 +23,8 @@ spec:
   model: "org/model-id"       # REQUIRED — HuggingFace model ID (e.g. Qwen/Qwen3-32B)
   # gpuCount: 1               # GPUs per replica (tensor parallelism). 1, 2, 4, or 8.
   # tensorParallelSize: 0     # 0 = use gpuCount; set explicitly to override
+  # image, dataParallelSize, expertParallel, quantization, kvCacheDtype, reasoningParser:
+  #   as in TEMPLATE.yaml.example; they apply to the prefill and the decode pool.
   # maxModelLen: 16384        # Max sequence length. Lower = less GPU memory.
   #
   # --- Prefill pool (compute-bound) — autoscaled on queue depth ---

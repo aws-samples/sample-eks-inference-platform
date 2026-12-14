@@ -23,6 +23,8 @@ SERVING_KINDS = {
     "vllmendpoints": "http://{name}-vllm.{ns}.svc.cluster.local:8000/v1",
     "llmdendpoints": "http://{name}-epp.{ns}.svc.cluster.local:80/v1",
     "llmddisaggendpoints": "http://{name}-epp.{ns}.svc.cluster.local:80/v1",
+    # MultiNodeEndpoint: the Service of each group's leader, its one API server.
+    "multinodeendpoints": "http://{name}-mn-api.{ns}.svc.cluster.local:8000/v1",
 }
 
 # Bedrock models (plain CRD, group bedrock.ai-platform): registered as a native
@@ -45,6 +47,7 @@ KIND_NAME = {
     "vllmendpoints": "VLLMEndpoint",
     "llmdendpoints": "LLMDEndpoint",
     "llmddisaggendpoints": "LLMDDisaggEndpoint",
+    "multinodeendpoints": "MultiNodeEndpoint",
     "bedrockmodels": "BedrockModel",
 }
 
@@ -54,12 +57,29 @@ KIND_NAME = {
 # always report drift and churn.
 _DRIFT_KEYS = ("model", "api_base", "aws_bedrock_runtime_endpoint",
                "input_cost_per_token", "output_cost_per_token")
+# Optional keys of a BedrockModel that LiteLLM echoes when set. Removing one
+# from the CR must clear it from the registry; an absent or zero value in
+# LiteLLM means it is already clear, so it never causes a re-register. Only
+# Bedrock entries are compared this way: no other kind sets these keys.
+_CLEARED_WHEN_UNSET = ("aws_bedrock_runtime_endpoint", "input_cost_per_token", "output_cost_per_token")
 # Keys set only for some models (scale-to-zero llm-d models, see
 # _cold_start_params). For these an absent key means "not set": LiteLLM echoes a
 # litellm_param it holds and omits an unset one (exclude_none), so a model
 # turned to or from scale to zero must count as drift even though one side has
 # no key. Compared as numbers (the DB may hand them back as strings).
 _OPTIONAL_DRIFT_KEYS = ("timeout", "num_retries")
+
+
+def _meaningful(value) -> bool:
+    """Whether a LiteLLM value carries a setting that must be cleared."""
+    if value is None or value == "":
+        return False
+    if isinstance(value, str) and value.strip().lower() in ("none", "null"):
+        return False
+    try:
+        return float(value) != 0.0
+    except (TypeError, ValueError):
+        return True
 
 # A request to a scale-to-zero llm-d model may wait in the llm-d router while
 # the model starts (spec.coldStartTimeoutSeconds). LiteLLM's global
@@ -78,9 +98,14 @@ def _params_drifted(current: dict, desired: dict) -> bool:
     given LiteLLM build omits e.g. cost fields from /model/info, that edit simply
     isn't hot-applied — the pre-existing documented behavior — rather than
     re-registering every reconcile). Only a key present in BOTH and differing
-    counts. Costs compared with a small relative tolerance; other keys exact.
+    counts, except a meaningful optional value the CR removed: that must be
+    cleared. Costs compared with a small relative tolerance; other keys exact.
     """
     current = current or {}
+    if str(desired.get("model", "")).startswith("bedrock/"):
+        for k in _CLEARED_WHEN_UNSET:
+            if k not in desired and _meaningful(current.get(k)):
+                return True
     for k in _OPTIONAL_DRIFT_KEYS:
         dv, cv = desired.get(k), current.get(k)
         if dv is None and cv is None:

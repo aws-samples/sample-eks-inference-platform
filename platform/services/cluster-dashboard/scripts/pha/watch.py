@@ -16,7 +16,7 @@ from kubernetes import client, watch  # type: ignore[import-untyped]
 from kubernetes.client.exceptions import ApiException  # type: ignore[import-untyped]
 
 from pha import db as pha_db
-from pha import triggers
+from pha import loading, triggers
 
 log = logging.getLogger("event-watcher")
 
@@ -138,12 +138,56 @@ def detect_event(custom, rules: triggers.Rules, event: dict, now) -> tuple[str, 
     return triggers.detect_event(event, rules, now, ep, _model_deployment(custom, ep))
 
 
+# Serving mode label of a model pod -> plural of its serving CR.
+SERVING_PLURALS = {"vllm": "vllmendpoints", "llm-d": "llmdendpoints",
+                   "llm-d-disagg": "llmddisaggendpoints", "multi-node": "multinodeendpoints"}
+BUDGET_TTL = 60              # s a model's engine budget is cached
+
+
+class BudgetLookup:
+    """Engine budget (pha.loading.engine_budget) of a model pod's serving CR,
+    read through the generic API and cached for BUDGET_TTL. None for a pod
+    that is not a model's, or when the CR cannot be read (the default applies)."""
+
+    def __init__(self, custom, clock: Callable[[], float] = time.time):
+        self.custom, self._clock = custom, clock
+        self._cache: dict[tuple, tuple[float, int | None]] = {}
+
+    def __call__(self, pod: dict) -> int | None:
+        labels = (pod.get("metadata") or {}).get("labels") or {}
+        plural = SERVING_PLURALS.get(labels.get(loading.MODE_LABEL, ""))
+        name = loading.pod_model(pod)
+        if not plural or not name:
+            return None
+        key, now = ((pod.get("metadata") or {}).get("namespace", ""), plural, name), self._clock()
+        hit = self._cache.get(key)
+        if hit and now - hit[0] < BUDGET_TTL:
+            return hit[1]
+        budget = self._read(*key)
+        self._cache[key] = (now, budget)
+        return budget
+
+    def _read(self, namespace: str, plural: str, name: str) -> int | None:
+        try:
+            ep = self.custom.get_namespaced_custom_object(group="kro.run", version="v1alpha1", namespace=namespace,
+                                                          plural=plural, name=name)
+        except Exception as e:  # noqa: BLE001 - unreadable: the default budget applies
+            log.debug("read %s %s/%s: %s", plural, namespace, name, e)
+            return None
+        return loading.engine_budget((ep.get("spec") or {}).get("extraEnv"))
+
+
 def detectors(rules: triggers.Rules) -> dict[str, tuple[Callable, Callable]]:
     """label -> (CoreV1Api -> list method to watch, object -> trigger or None)."""
     custom = client.CustomObjectsApi()
+    budget_of = BudgetLookup(custom)
+
+    def detect_pod(o):
+        pod = as_dict(o)
+        return triggers.detect_pod(pod, rules, triggers.utcnow(), budget_of(pod))
+
     return {
-        "pod": (lambda v1: v1.list_pod_for_all_namespaces,
-                lambda o: triggers.detect_pod(as_dict(o), rules, triggers.utcnow())),
+        "pod": (lambda v1: v1.list_pod_for_all_namespaces, detect_pod),
         "event": (lambda v1: v1.list_event_for_all_namespaces,
                   lambda o: detect_event(custom, rules, as_dict(o), triggers.utcnow())),
         "node": (lambda v1: v1.list_node,
@@ -184,7 +228,9 @@ def watch_loop(agent: Agent, label: str, conn_factory: Callable, lister: Callabl
 # (plural, kind, rule): endpoints in `inference`.
 ENDPOINTS = (("vllmendpoints", "VLLMEndpoint", triggers.stuck_vllm),
              ("llmdendpoints", "LLMDEndpoint", triggers.stuck_llmd),
-             ("llmddisaggendpoints", "LLMDDisaggEndpoint", triggers.stuck_llmd))
+             ("llmddisaggendpoints", "LLMDDisaggEndpoint", triggers.stuck_llmd),
+             # Ready like a VLLMEndpoint: status.ready once a group serves.
+             ("multinodeendpoints", "MultiNodeEndpoint", triggers.stuck_vllm))
 
 
 def _list(custom, namespace: str, plural: str) -> list[dict]:
@@ -209,13 +255,30 @@ def _model_deployment(custom, ep: dict) -> dict | None:
         return None
 
 
-def stuck_incidents(custom, rules: triggers.Rules, now) -> list[dict]:
+def _model_pods(core, namespace: str, name: str) -> list[dict]:
+    """The pods of model `name` (label app.kubernetes.io/name), [] when they
+    cannot be listed (the CR's age decides then, as before)."""
+    try:
+        listed = core.list_namespaced_pod(namespace, label_selector=f"{loading.MODEL_LABEL}={name}")
+    except Exception as e:  # noqa: BLE001 - no pods to judge by
+        log.debug("list pods of %s/%s: %s", namespace, name, e)
+        return []
+    return [as_dict(p) for p in (getattr(listed, "items", None) or [])]
+
+
+def stuck_incidents(custom, rules: triggers.Rules, now, core=None) -> list[dict]:
     """Payloads of kro resources not healthy STUCK_RESOURCE_THRESHOLD_SEC after creation.
-    A scale-to-zero LLMDEndpoint starting from zero is skipped while its cold start lasts."""
+    A model whose pod is loading within its engine budget, or whose current
+    rollout is younger than the threshold, is skipped (triggers.stuck_endpoint),
+    and so is a scale-to-zero LLMDEndpoint starting from zero while its cold
+    start lasts. `core` (CoreV1Api) lists the models' pods."""
     out = []
     for plural, kind, stuck in ENDPOINTS:
         for ep in _list(custom, "inference", plural):
             if not stuck(ep, rules, now):
+                continue
+            pods = _model_pods(core, "inference", ep["metadata"]["name"]) if core is not None else []
+            if not triggers.stuck_endpoint(ep, pods, rules, now, stuck):
                 continue
             if (plural == "llmdendpoints" and str((ep.get("spec") or {}).get("minReplicas", 1)) == "0"
                     and triggers.waking_from_zero(ep, _model_deployment(custom, ep), now)):
@@ -243,13 +306,13 @@ def stuck_scan_loop(agent: Agent, conn_factory: Callable) -> None:
     if not agent.rules.on("StuckResource"):
         log.info("StuckResource trigger disabled — watcher exiting")
         return
-    custom, batch_v1 = client.CustomObjectsApi(), client.BatchV1Api()
+    custom, batch_v1, core = client.CustomObjectsApi(), client.BatchV1Api(), client.CoreV1Api()
     conn = conn_factory()
     try:
         while not agent.stop.is_set():
             try:
                 conn = _renew(conn, conn_factory)
-                for payload in stuck_incidents(custom, agent.rules, triggers.utcnow()):
+                for payload in stuck_incidents(custom, agent.rules, triggers.utcnow(), core):
                     spawn_investigation(agent, conn, batch_v1, "StuckResource", payload)
             except Exception as e:  # one failed scan must not stop the loop
                 log.warning("stuck-resource scan error: %s", e)

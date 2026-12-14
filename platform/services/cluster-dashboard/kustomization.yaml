@@ -52,6 +52,22 @@ configMapGenerator:
       - dashboard__prom.py=scripts/dashboard/prom.py
       - dashboard__snapshot.py=scripts/dashboard/snapshot.py
       - dashboard__sources.py=scripts/dashboard/sources.py
+      - dashboard__log_tails.py=scripts/dashboard/log_tails.py
+      - dashboard__activity.py=scripts/dashboard/activity.py
+      - dashboard__vllm.py=scripts/dashboard/vllm.py
+      - dashboard__model_fields.py=scripts/dashboard/model_fields.py
+      - dashboard__states_infra.py=scripts/dashboard/states_infra.py
+      - dashboard__states.py=scripts/dashboard/states.py
+      - dashboard__memory.py=scripts/dashboard/memory.py
+      - dashboard__classify_common.py=scripts/dashboard/classify_common.py
+      - dashboard__logs.py=scripts/dashboard/logs.py
+      - dashboard__quantities.py=scripts/dashboard/quantities.py
+      - dashboard__pods.py=scripts/dashboard/pods.py
+      - dashboard__nodes.py=scripts/dashboard/nodes.py
+      - dashboard__endpoints.py=scripts/dashboard/endpoints.py
+      - dashboard__diagnostics.py=scripts/dashboard/diagnostics.py
+      - dashboard__autoscaling.py=scripts/dashboard/autoscaling.py
+      - dashboard__samples.py=scripts/dashboard/samples.py
       # The modules of the shared `pha` package that the dashboard imports
       # (approval SQL, the Remediator Job spec, logging). They are in this
       # hashed ConfigMap too, and the dashboard mounts them from here, so a
@@ -61,6 +77,7 @@ configMapGenerator:
       - pha____init__.py=scripts/pha/__init__.py
       - pha__db.py=scripts/pha/db.py
       - pha__jobs.py=scripts/pha/jobs.py
+      - pha__loading.py=scripts/pha/loading.py
       - pha__log.py=scripts/pha/log.py
   # UI fonts (SIL Open Font License, see fonts/README.md), served by the
   # backend at /fonts/ so the page makes no request outside the dashboard.
@@ -107,7 +124,9 @@ configMapGenerator:
       - pha__db.py=scripts/pha/db.py
       - pha__health.py=scripts/pha/health.py
       - pha__jobs.py=scripts/pha/jobs.py
+      - pha__loading.py=scripts/pha/loading.py
       - pha__log.py=scripts/pha/log.py
       - pha__rbac.py=scripts/pha/rbac.py
+      - pha__status.py=scripts/pha/status.py
       - pha__triggers.py=scripts/pha/triggers.py
       - pha__watch.py=scripts/pha/watch.py

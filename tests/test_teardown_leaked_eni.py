@@ -7,23 +7,13 @@ retry destroy after the final sweep, and fail when the destroy never completed.
 """
 
 import os
-import re
 import subprocess
 
 import sweep_env
 
+from shell_helpers import functions as _functions
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
-def _functions(*names):
-    with open(os.path.join(ROOT, "platformctl"), encoding="utf-8") as fh:
-        text = fh.read()
-    out = []
-    for name in names:
-        m = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", text, flags=re.S | re.M)
-        assert m, name
-        out.append(m.group(0))
-    return "".join(out)
 
 
 def _bin(tmp_path, name, body):
@@ -133,6 +123,7 @@ require_tfvars(){ :; }
 pin_region(){ :; }
 _edge_set_tfvar(){ :; }
 _predown_drain(){ :; }
+_down_model_cache(){ :; }
 cluster_of(){ echo ai-platform-e2e; }
 _cluster_vpc(){ echo vpc-1; }
 _postdown_sweep(){ echo "SWEEP" >> "$CALLS"; }

@@ -87,6 +87,14 @@ Container images (pinned tags in platform/** and terraform/**):
      image: valkey/valkey, via the Langfuse chart's valkey sub-chart (cache, queues)
      License: BSD 3-Clause
 
+  ** Redis — https://github.com/redis/redis
+     image: redis:<tag>-alpine, the unmodified Docker Official Image: LiteLLM's
+     shared rate-limit counters (platform/services/litellm/litellm-scaling.yaml)
+     and, when the platform installs its own Argo CD instead of EKS Managed
+     Capabilities, Argo CD's cache (terraform/30.eks/30.cluster/capabilities-selfmanaged.tf).
+     License: Redis 8.0 and later are under your choice of RSALv2, SSPLv1 or
+     AGPLv3 (Redis 7.2 and earlier: BSD-3-Clause). See "Licensing notes" below.
+
   ** SeaweedFS — https://github.com/seaweedfs/seaweedfs
      image: chrislusf/seaweedfs, via the Langfuse chart's seaweedfs sub-chart
      (S3-compatible blob storage for Langfuse)
@@ -134,12 +142,6 @@ Container images (pinned tags in platform/** and terraform/**):
   ** inference-perf — https://github.com/kubernetes-sigs/inference-perf
      image: quay.io/inference-perf/inference-perf (load generator)
      License: Apache-2.0. Downloads the model's tokenizer from Hugging Face.
-  ** Prism — https://github.com/llm-d/llm-d-prism
-     image: ghcr.io/llm-d/llm-d-prism (benchmark viewer)
-     License: Apache-2.0. Its Google Analytics and GitHub sign-in stay off
-     without their settings, which the demo does not set. By default it also
-     offers llm-d's public benchmark results, read from a public Google Cloud
-     Storage bucket (llm-d-benchmarks).
   ** llm-d-benchmark workload profile (shared_prefix_multi_turn_chat) —
      https://github.com/llm-d/llm-d-benchmark  License: Apache-2.0
 
@@ -158,6 +160,8 @@ Helm charts / platform components (pulled at deploy time):
   ** KEDA — https://github.com/kedacore/keda                               License: Apache-2.0
   ** Karpenter — https://github.com/aws/karpenter-provider-aws             License: Apache-2.0
   ** AWS Load Balancer Controller — https://github.com/kubernetes-sigs/aws-load-balancer-controller  License: Apache-2.0
+  ** LeaderWorkerSet (LWS) — https://github.com/kubernetes-sigs/lws        License: Apache-2.0
+  ** AWS EFA device plugin chart (aws-efa-k8s-device-plugin) — https://github.com/aws/eks-charts  License: Apache-2.0
   ** llm-d router (llm-d-router-standalone) — https://github.com/llm-d/llm-d-router  License: Apache-2.0
   ** Langfuse chart — https://github.com/langfuse/langfuse-k8s             License: MIT
   ** Valkey chart — https://github.com/valkey-io/valkey-helm               License: BSD-3-Clause
@@ -171,8 +175,12 @@ Services and optional components:
      Prometheus are AWS services, used under your AWS agreement. Amazon Managed
      Grafana is created without a Grafana Enterprise license.
   ** Kiro (the optional Platform Health Agent) is a proprietary service with paid
-     tiers (https://kiro.dev/pricing/). It is off unless you set
-     platform_health_agent_enabled and provide an API key.
+     tiers (https://kiro.dev/pricing/). It is off unless you create the
+     platform-health-agent-secrets Secret with KIRO_API_KEY (see
+     platform/services/cluster-dashboard/PLATFORM-HEALTH-AGENT.md). When it is
+     on, investigation prompts include event data, resource metadata and pod logs
+     and are sent to the Kiro service, outside your AWS account; the guide's
+     "Where your data goes" section has the details.
 
 ================================================================================
 LICENSING NOTES (read before running this in production)
@@ -180,6 +188,13 @@ LICENSING NOTES (read before running this in production)
 
 Nothing in this project needs a paid license to run as shipped. The following
 points are disclosed so that you can decide for your own deployment.
+
+  Model weights (Hugging Face and other sources)
+  - The platform's MIT-0 license does not cover the model weights you download
+    or deploy. Each model keeps its own license. The Quick start's example,
+    Qwen/Qwen2.5-1.5B-Instruct, is Apache-2.0; other models may be gated,
+    non-commercial, or have use and redistribution conditions. Check the model
+    card and LICENSE before use.
 
   LiteLLM
   - The official image installs the "litellm-enterprise" Python package
@@ -203,6 +218,15 @@ points are disclosed so that you can decide for your own deployment.
     https://docs.litellm.ai/docs/enterprise before enabling them.
   - GET /health/license on the proxy shows the license state ("community"
     without a license).
+
+  Redis
+  - Redis 8 and later are offered under RSALv2, SSPLv1 or AGPLv3, at your
+    choice; none of them is the BSD license of Redis 7.2 and earlier. The
+    platform runs the unmodified official image as an internal cache that only
+    LiteLLM and a self-installed Argo CD reach. If your policy does not allow
+    these licenses, Valkey (BSD-3-Clause, a fork of Redis 7.2 that the Langfuse
+    chart already runs) is the usual alternative; this project has not tested
+    LiteLLM or Argo CD on it.
 
   Data sent to third parties by default
   - Langfuse sends anonymous usage telemetry to Langfuse (PostHog) every 12

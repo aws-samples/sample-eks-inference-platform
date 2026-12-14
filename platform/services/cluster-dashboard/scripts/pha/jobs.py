@@ -12,18 +12,32 @@ them.
 from __future__ import annotations
 
 import json
+import re
 
 AGENT_CONFIGMAP = "platform-health-agent-config"
 SCRIPTS_CONFIGMAP = "platform-health-agent-scripts"
 PART_OF = "platform-health-agent"
 TOOLS_IMAGE = "alpine:3.20"
 PATH = "/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+DEFAULT_KIRO_CLI_VERSION = "3.10.1"
 
 _NON_ROOT = {"allowPrivilegeEscalation": False, "runAsNonRoot": True, "runAsUser": 65532,
              "capabilities": {"drop": ["ALL"]}}
 
 
-def _init_containers(python_image: str, kubectl_version: str, pip_packages: str) -> list[dict]:
+def _kiro_installer_args(version: str) -> str:
+    """The installer arguments for a pinned Kiro CLI, or none for `latest`."""
+    version = (version or "").strip()
+    if version in ("", "latest"):
+        return ""
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError(f"KIRO_CLI_VERSION must be X.Y.Z or 'latest', got {version!r}")
+    return f" -s -- --version {version}"
+
+
+def _init_containers(python_image: str, kubectl_version: str, pip_packages: str,
+                     kiro_cli_version: str = DEFAULT_KIRO_CLI_VERSION) -> list[dict]:
+    installer_args = _kiro_installer_args(kiro_cli_version)
     return [
         {
             "name": "install-tools",
@@ -36,7 +50,7 @@ def _init_containers(python_image: str, kubectl_version: str, pip_packages: str)
                 f"echo 'fetching kiro-cli installer…'; "
                 f"apk add -q curl bash; "
                 f"export HOME=/tools; "
-                f"curl -fsSL https://cli.kiro.dev/install | bash; "
+                f"curl -fsSL https://cli.kiro.dev/install | bash{installer_args}; "
                 # The installer drops three binaries (kiro-cli, kiro-cli-chat,
                 # kiro-cli-term) in $HOME/.local/bin; the launcher forks to
                 # kiro-cli-chat, so all three must be on PATH.
@@ -98,7 +112,8 @@ def _volumes() -> list[dict]:
 
 
 def _job(role: str, inv_id: str, *, namespace: str, service_account: str, script: str,
-         env: list[dict], python_image: str, kubectl_version: str, pip_packages: str) -> dict:
+         env: list[dict], python_image: str, kubectl_version: str, pip_packages: str,
+         kiro_cli_version: str = DEFAULT_KIRO_CLI_VERSION) -> dict:
     app = f"platform-health-agent-{role}"
     return {
         "apiVersion": "batch/v1",
@@ -120,7 +135,8 @@ def _job(role: str, inv_id: str, *, namespace: str, service_account: str, script
                     "serviceAccountName": service_account,
                     "automountServiceAccountToken": True,
                     "nodeSelector": {"kubernetes.io/arch": "amd64"},
-                    "initContainers": _init_containers(python_image, kubectl_version, pip_packages),
+                    "initContainers": _init_containers(python_image, kubectl_version, pip_packages,
+                                                       kiro_cli_version),
                     "containers": [{
                         "name": role,
                         "image": python_image,
@@ -139,7 +155,8 @@ def _job(role: str, inv_id: str, *, namespace: str, service_account: str, script
 
 
 def investigator_job(inv_id: str, payload: dict, *, namespace: str, python_image: str,
-                     kubectl_version: str, pip_packages: str) -> dict:
+                     kubectl_version: str, pip_packages: str,
+                     kiro_cli_version: str = DEFAULT_KIRO_CLI_VERSION) -> dict:
     """Read-only investigation of one incident (ServiceAccount with cluster read)."""
     env = _env(inv_id,
                ["CLUSTER_NAME", "AWS_REGION", "DB_HOST", "DB_PORT", "DB_NAME",
@@ -148,11 +165,12 @@ def investigator_job(inv_id: str, payload: dict, *, namespace: str, python_image
     return _job("investigator", inv_id, namespace=namespace,
                 service_account="platform-health-agent-reader", script="investigate.sh",
                 env=env, python_image=python_image, kubectl_version=kubectl_version,
-                pip_packages=pip_packages)
+                pip_packages=pip_packages, kiro_cli_version=kiro_cli_version)
 
 
 def remediator_job(inv_id: str, *, namespace: str, python_image: str,
-                   kubectl_version: str, pip_packages: str) -> dict:
+                   kubectl_version: str, pip_packages: str,
+                   kiro_cli_version: str = DEFAULT_KIRO_CLI_VERSION) -> dict:
     """Apply an approved fix (ServiceAccount that can write only to `inference`
     and `team-*` namespaces; RBAC is the safety boundary)."""
     env = _env(inv_id,
@@ -161,4 +179,4 @@ def remediator_job(inv_id: str, *, namespace: str, python_image: str,
     return _job("remediator", inv_id, namespace=namespace,
                 service_account="platform-health-agent-writer", script="remediate.sh",
                 env=env, python_image=python_image, kubectl_version=kubectl_version,
-                pip_packages=pip_packages)
+                pip_packages=pip_packages, kiro_cli_version=kiro_cli_version)

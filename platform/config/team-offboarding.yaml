@@ -121,7 +121,7 @@ spec:
           serviceAccountName: team-offboarding
           containers:
             - name: offboard
-              image: alpine/k8s:1.37.2
+              image: alpine/k8s:1.37.4
               command: ["bash", "-c"]
               args:
                 - |

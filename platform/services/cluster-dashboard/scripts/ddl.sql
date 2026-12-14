@@ -71,3 +71,14 @@ CREATE OR REPLACE VIEW active_investigation_count AS
 SELECT COUNT(*) AS n
 FROM investigations
 WHERE status IN ('running', 'awaiting_approval', 'remediating');
+
+-- Whether the agent is on, written by the event watcher at start and every
+-- minute (also while it idles without a Kiro key: state 'off'). The
+-- dashboard shows the agent as stale when updated_at is old. One row.
+CREATE TABLE IF NOT EXISTS agent_status (
+    id          SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    state       TEXT NOT NULL CHECK (state IN ('on', 'off')),
+    reason      TEXT NOT NULL DEFAULT '',
+    started_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);

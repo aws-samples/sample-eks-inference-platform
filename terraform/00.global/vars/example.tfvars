@@ -21,6 +21,7 @@ shared_config = {
 # platformctl/kubectl from (office, VPN, CI), then uncomment the line below.
 # Left commented, the variable defaults to [] and the plan fails closed with a
 # clear "not scoped" message — instead of a CIDR parse error on the placeholder.
+# Each range must be /16 or narrower (a plan-time check refuses broader ones).
 # cluster_endpoint_public_access_cidrs = ["<REPLACE>/32"]   # e.g. ["203.0.113.10/32"]
 
 cluster_config = {

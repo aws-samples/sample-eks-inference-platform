@@ -1,16 +1,78 @@
 {
+  "activity": [
+    {
+      "kind": "k8s-event",
+      "level": "warn",
+      "message": "FailedScheduling: 0/6 nodes are available: insufficient nvidia.com/gpu",
+      "model": "gemma-12b",
+      "obj": "inference/gemma-12b-llmd-7c9d-abcde",
+      "ts": 1795168740.0
+    },
+    {
+      "kind": "k8s-event",
+      "level": "warn",
+      "message": "FailedScheduling: 0/6 nodes are available: 6 Insufficient nvidia.com/gpu",
+      "model": "mistral-7b",
+      "obj": "inference/mistral-7b-llmd-5b7c9d6f4-k8x2p",
+      "ts": 1795168710.0
+    },
+    {
+      "kind": "k8s-event",
+      "level": "warn",
+      "message": "InsufficientCapacityError: could not launch: InsufficientInstanceCapacity for g6.4xlarge",
+      "model": null,
+      "obj": "nodeclaim/gpu-inference-x1",
+      "ts": 1795168680.0
+    },
+    {
+      "kind": "k8s-event",
+      "level": "info",
+      "message": "SuccessfulRescale: New size: 2; reason: external metric above target",
+      "model": null,
+      "obj": "inference/keda-hpa-gemma-12b-llmd",
+      "ts": 1795168200.0
+    }
+  ],
   "approvals_available": false,
   "approvals_pending": 0,
   "argocd": [
     {
       "health": "Healthy",
+      "healthSince": null,
       "name": "litellm",
+      "opMessage": null,
+      "opPhase": null,
+      "opStartedAt": null,
       "sync": "Synced"
     },
     {
       "health": "Progressing",
+      "healthSince": null,
       "name": "models-inference",
+      "opMessage": null,
+      "opPhase": null,
+      "opStartedAt": null,
       "sync": "OutOfSync"
+    }
+  ],
+  "attention": [
+    {
+      "detail": "apply failed: name collision",
+      "kind": "model-error",
+      "message": "broken \u00b7 the resource graph failed",
+      "model": "broken",
+      "obj": "inference/broken",
+      "sev": "crit",
+      "since": 1795168800.0
+    },
+    {
+      "detail": null,
+      "kind": "node-pressure",
+      "message": "ip-10-10-1-12 \u00b7 MemoryPressure",
+      "model": null,
+      "obj": "node/ip-10-10-1-12.eu-central-1.compute.internal",
+      "sev": "warn",
+      "since": 1795168800.0
     }
   ],
   "autoscaling": [
@@ -82,10 +144,11 @@
   ],
   "cluster": "ai-platform-dev",
   "cost": {
+    "bedrockHourly": 0.15,
     "gpuHourly": 0.5791,
-    "hourly": 0.7121,
-    "monthly": 519.85,
-    "platformHourly": 0.133,
+    "hourly": 0.7941,
+    "monthly": 579.69,
+    "platformHourly": 0.215,
     "priceSource": "table",
     "region": "eu-central-1",
     "unpriced": 1
@@ -146,6 +209,7 @@
       "coldStartSec": null,
       "created": "2026-11-20T10:00:00Z",
       "decodeReplicas": null,
+      "efaPerNode": null,
       "gpuCount": 1,
       "kroState": "ERROR",
       "message": "",
@@ -154,6 +218,7 @@
       "model": "x/y",
       "modelStatus": "Error",
       "name": "broken",
+      "nodes": null,
       "pp": 1,
       "prefillReplicas": null,
       "ready": "False",
@@ -170,6 +235,7 @@
       "coldStartSec": null,
       "created": "2026-11-20T10:00:00Z",
       "decodeReplicas": null,
+      "efaPerNode": null,
       "gpuCount": 1,
       "kroState": "IN_PROGRESS",
       "message": "",
@@ -178,6 +244,7 @@
       "model": "google/gemma-3-12b-it",
       "modelStatus": "Pending",
       "name": "gemma-12b",
+      "nodes": null,
       "pp": 1,
       "prefillReplicas": null,
       "ready": "False",
@@ -194,6 +261,7 @@
       "coldStartSec": 600,
       "created": "2026-11-19T08:00:00Z",
       "decodeReplicas": null,
+      "efaPerNode": null,
       "gpuCount": 1,
       "kroState": "IN_PROGRESS",
       "message": "",
@@ -202,6 +270,7 @@
       "model": "mistralai/Mistral-7B-Instruct-v0.3",
       "modelStatus": "Pending",
       "name": "mistral-7b",
+      "nodes": null,
       "pp": 1,
       "prefillReplicas": null,
       "ready": "False",
@@ -218,6 +287,7 @@
       "coldStartSec": 600,
       "created": "2026-11-19T08:00:00Z",
       "decodeReplicas": null,
+      "efaPerNode": null,
       "gpuCount": 1,
       "kroState": "ACTIVE",
       "message": "",
@@ -226,6 +296,7 @@
       "model": "microsoft/Phi-4-mini-instruct",
       "modelStatus": "Running",
       "name": "phi-4-mini",
+      "nodes": null,
       "pp": 1,
       "prefillReplicas": null,
       "ready": "True",
@@ -242,6 +313,7 @@
       "coldStartSec": null,
       "created": "2026-11-20T10:00:00Z",
       "decodeReplicas": null,
+      "efaPerNode": null,
       "gpuCount": 1,
       "kroState": "ACTIVE",
       "message": "",
@@ -250,6 +322,7 @@
       "model": "Qwen/Qwen2.5-3B-Instruct",
       "modelStatus": "Running",
       "name": "qwen2-5-3b-instruct",
+      "nodes": null,
       "pp": 1,
       "prefillReplicas": null,
       "ready": "True",
@@ -275,6 +348,19 @@
       ]
     }
   ],
+  "gpuSummary": {
+    "avgUtil": 37,
+    "busy": 1,
+    "maxUtil": 37,
+    "reporting": 1,
+    "total": 1
+  },
+  "healthAgent": {
+    "pending": null,
+    "reason": "agent database not reachable",
+    "state": "unknown",
+    "updatedAt": null
+  },
   "links": [
     {
       "desc": "Chat with models",
@@ -301,6 +387,7 @@
       "url": "https://argocd.example"
     }
   ],
+  "logs": {},
   "models": [
     {
       "availableReplicas": 1,
@@ -309,20 +396,40 @@
       "decodeReplicas": null,
       "errPct": 0.0,
       "gpu": "1\u00d7GPU",
+      "group": null,
       "health": "healthy",
+      "inTps": null,
+      "lastLoad": null,
+      "latencySource": "litellm",
       "model": "Qwen/Qwen2.5-3B-Instruct",
       "name": "qwen2-5-3b-instruct",
       "p50": 420,
       "p95": 1300,
+      "placement": {
+        "capacityType": "spot",
+        "count": 1,
+        "gpu": "L4",
+        "gpuMemGiB": null,
+        "gpus": 1,
+        "instance": "g6.4xlarge",
+        "nodes": [
+          "ip-10-10-7-165.eu-central-1.compute.internal"
+        ]
+      },
       "prefillReplicas": null,
       "reconcileError": "",
       "replicas": 1,
       "router": "",
       "rpm": 12.4,
+      "rpmNow": null,
+      "state": "serving",
       "status": "running",
       "tier": "vllm",
       "tokPerDollar": 528828,
-      "tps": 85.2
+      "tps": 85.2,
+      "tpsNow": null,
+      "ttftP50": null,
+      "ttftP95": null
     },
     {
       "availableReplicas": null,
@@ -330,18 +437,28 @@
       "created": null,
       "errPct": 2.5,
       "gpu": "\u2014",
+      "group": null,
       "health": "",
+      "inTps": null,
+      "lastLoad": null,
+      "latencySource": "litellm",
       "model": "bedrock/eu.amazon.nova-lite-v1:0",
       "name": "nova-lite",
       "p50": 610,
       "p95": 900,
+      "placement": null,
       "replicas": null,
       "router": "",
       "rpm": 3.0,
+      "rpmNow": null,
+      "state": "serving",
       "status": "running",
       "tier": "bedrock",
       "tokPerDollar": 960000,
-      "tps": 40.0
+      "tps": 40.0,
+      "tpsNow": null,
+      "ttftP50": null,
+      "ttftP95": null
     },
     {
       "availableReplicas": 0,
@@ -356,41 +473,61 @@
         "provisioning": [],
         "waiting": null
       },
-      "errPct": 0,
+      "errPct": null,
       "gpu": "1\u00d7GPU",
+      "group": null,
       "health": "",
+      "inTps": 0,
+      "lastLoad": null,
+      "latencySource": "litellm",
       "model": "x/y",
       "name": "broken",
       "p50": null,
       "p95": null,
+      "placement": null,
       "prefillReplicas": null,
       "reconcileError": "apply failed: name collision",
       "replicas": 1,
       "router": "",
       "rpm": 0,
+      "rpmNow": 0,
+      "state": "failed",
       "status": "error",
       "tier": "llm-d",
       "tokPerDollar": null,
-      "tps": 0
+      "tps": 0,
+      "tpsNow": 0,
+      "ttftP50": null,
+      "ttftP95": null
     },
     {
       "availableReplicas": null,
       "costHr": 0.0,
       "created": null,
-      "errPct": 0,
+      "errPct": null,
       "gpu": "\u2014",
+      "group": null,
       "health": "",
+      "inTps": 0,
+      "lastLoad": null,
+      "latencySource": "litellm",
       "model": "bedrock/eu.anthropic.claude-haiku",
       "name": "claude-static",
       "p50": null,
       "p95": null,
+      "placement": null,
       "replicas": null,
       "router": "",
       "rpm": 0,
+      "rpmNow": 0,
+      "state": "serving",
       "status": "running",
       "tier": "bedrock",
       "tokPerDollar": null,
-      "tps": 0
+      "tps": 0,
+      "tpsNow": 0,
+      "ttftP50": null,
+      "ttftP95": null
     },
     {
       "availableReplicas": 1,
@@ -403,6 +540,7 @@
             "by": "default-scheduler",
             "count": 5,
             "message": "0/6 nodes are available: insufficient nvidia.com/gpu",
+            "muted": false,
             "obj": "gemma-12b-llmd-7c9d-abcde",
             "reason": "FailedScheduling",
             "ts": "2026-11-20T09:59:00Z",
@@ -425,18 +563,24 @@
         ],
         "waiting": null
       },
-      "errPct": 0,
+      "errPct": null,
       "gpu": "1\u00d7GPU",
+      "group": null,
       "health": "",
+      "inTps": 0,
+      "lastLoad": null,
+      "latencySource": "litellm",
       "model": "google/gemma-3-12b-it",
       "name": "gemma-12b",
       "p50": null,
       "p95": null,
+      "placement": null,
       "prefillReplicas": null,
       "reconcileError": "",
       "replicas": 2,
       "router": "Progressing",
       "rpm": 0,
+      "rpmNow": 0,
       "scale": [
         {
           "atMax": false,
@@ -464,10 +608,14 @@
           "value": 3.8
         }
       ],
+      "state": "waiting-for-capacity",
       "status": "deploying",
       "tier": "llm-d",
       "tokPerDollar": null,
-      "tps": 0
+      "tps": 0,
+      "tpsNow": 0,
+      "ttftP50": null,
+      "ttftP95": null
     },
     {
       "availableReplicas": 1,
@@ -480,6 +628,7 @@
             "by": "default-scheduler",
             "count": 4,
             "message": "0/6 nodes are available: 6 Insufficient nvidia.com/gpu",
+            "muted": false,
             "obj": "mistral-7b-llmd-5b7c9d6f4-k8x2p",
             "reason": "FailedScheduling",
             "ts": "2026-11-20T09:58:30Z",
@@ -502,18 +651,24 @@
         ],
         "waiting": null
       },
-      "errPct": 0,
+      "errPct": null,
       "gpu": "1\u00d7GPU",
+      "group": null,
       "health": "",
+      "inTps": 0,
+      "lastLoad": null,
+      "latencySource": "litellm",
       "model": "mistralai/Mistral-7B-Instruct-v0.3",
       "name": "mistral-7b",
       "p50": null,
       "p95": null,
+      "placement": null,
       "prefillReplicas": null,
       "reconcileError": "",
       "replicas": 1,
       "router": "Healthy",
       "rpm": 0,
+      "rpmNow": 0,
       "scale": [
         {
           "atMax": false,
@@ -536,28 +691,38 @@
           "value": 1.0
         }
       ],
+      "state": "waking",
       "status": "waking",
       "tier": "llm-d",
       "tokPerDollar": null,
-      "tps": 0
+      "tps": 0,
+      "tpsNow": 0,
+      "ttftP50": null,
+      "ttftP95": null
     },
     {
       "availableReplicas": 0,
       "costHr": 0.0,
       "created": "2026-11-19T08:00:00Z",
       "decodeReplicas": null,
-      "errPct": 0,
+      "errPct": null,
       "gpu": "1\u00d7GPU",
+      "group": null,
       "health": "",
+      "inTps": 0,
+      "lastLoad": null,
+      "latencySource": "litellm",
       "model": "microsoft/Phi-4-mini-instruct",
       "name": "phi-4-mini",
       "p50": null,
       "p95": null,
+      "placement": null,
       "prefillReplicas": null,
       "reconcileError": "",
       "replicas": 0,
       "router": "Healthy",
       "rpm": 0,
+      "rpmNow": 0,
       "scale": [
         {
           "atMax": false,
@@ -580,10 +745,14 @@
           "value": 0.0
         }
       ],
+      "state": "scaled-to-zero",
       "status": "scaled-to-zero",
       "tier": "llm-d",
       "tokPerDollar": null,
-      "tps": 0
+      "tps": 0,
+      "tpsNow": 0,
+      "ttftP50": null,
+      "ttftP95": null
     }
   ],
   "mts": 0,
@@ -599,70 +768,289 @@
       "sev": "warn"
     }
   ],
+  "nodeClaims": [
+    {
+      "capacity": "spot",
+      "created": "2026-11-20T09:30:00Z",
+      "deleting": false,
+      "drifted": false,
+      "initialized": true,
+      "instance": "c7a.large",
+      "launched": true,
+      "message": "",
+      "name": "default-a1b2c",
+      "node": "ip-10-10-1-11.eu-central-1.compute.internal",
+      "pool": "default",
+      "ready": true,
+      "registered": true,
+      "waitingOn": "",
+      "zone": "eu-central-1b"
+    },
+    {
+      "capacity": "spot",
+      "created": "2026-11-20T09:30:00Z",
+      "deleting": false,
+      "drifted": false,
+      "initialized": true,
+      "instance": "g6.4xlarge",
+      "launched": true,
+      "message": "",
+      "name": "gpu-inference-d4e5f",
+      "node": "ip-10-10-7-165.eu-central-1.compute.internal",
+      "pool": "gpu-inference",
+      "ready": true,
+      "registered": true,
+      "waitingOn": "",
+      "zone": "eu-central-1b"
+    },
+    {
+      "capacity": "spot",
+      "created": "2026-11-20T09:48:00Z",
+      "deleting": false,
+      "drifted": true,
+      "initialized": false,
+      "instance": "g7.2xlarge",
+      "launched": true,
+      "message": "Resource \"nvidia.com/gpu\" was requested but not registered",
+      "name": "gpu-shared-x2bfn",
+      "node": "ip-10-10-31-201.eu-central-1.compute.internal",
+      "pool": "gpu-shared",
+      "ready": false,
+      "registered": true,
+      "waitingOn": "Initialized",
+      "zone": "eu-central-1c"
+    }
+  ],
+  "nodePools": [
+    {
+      "capacityTypes": [
+        "on-demand",
+        "spot"
+      ],
+      "excludedFamilies": [],
+      "gpuLimit": null,
+      "gpuStarted": 0,
+      "isGpu": false,
+      "name": "default",
+      "nodes": 4,
+      "workload": ""
+    },
+    {
+      "capacityTypes": [
+        "on-demand",
+        "spot"
+      ],
+      "excludedFamilies": [
+        "g4dn",
+        "g7",
+        "g7e"
+      ],
+      "gpuLimit": 16,
+      "gpuStarted": 1,
+      "isGpu": true,
+      "name": "gpu-inference",
+      "nodes": 1,
+      "workload": "gpu-inference"
+    },
+    {
+      "capacityTypes": [
+        "on-demand",
+        "spot"
+      ],
+      "excludedFamilies": [
+        "g4dn",
+        "g7",
+        "g7e"
+      ],
+      "gpuLimit": 32,
+      "gpuStarted": 0,
+      "isGpu": true,
+      "name": "gpu-shared",
+      "nodes": 0,
+      "workload": "gpu-shared"
+    }
+  ],
   "nodes": [
     {
       "capacity": "ON_DEMAND",
+      "capacityType": "on-demand",
       "cpuAllocM": 1930,
       "cpuUsedM": null,
       "created": "2026-11-20T10:00:00Z",
       "gpu": 0,
+      "gpuMemGiB": null,
+      "gpuMemTotalMi": null,
+      "gpuMemUsedMi": null,
+      "gpuName": "",
       "gpuProduct": "",
+      "gpus": [],
+      "group": null,
       "hourly": 0.092,
       "instance": "m6g.large",
       "memAllocMi": 3117,
+      "memCapMi": null,
       "memUsedMi": null,
       "name": "ip-10-10-1-10.eu-central-1.compute.internal",
       "pool": "__mng__",
+      "priceBasis": "on-demand",
+      "ready": true,
       "region": "eu-central-1",
+      "role": null,
+      "terminating": false,
+      "vcpu": null,
       "zone": "eu-central-1a"
     },
     {
       "capacity": "spot",
+      "capacityType": "spot",
       "cpuAllocM": 1930,
       "cpuUsedM": 120,
       "created": "2026-11-20T10:00:00Z",
       "gpu": 0,
+      "gpuMemGiB": null,
+      "gpuMemTotalMi": null,
+      "gpuMemUsedMi": null,
+      "gpuName": "",
       "gpuProduct": "",
+      "gpus": [],
+      "group": null,
       "hourly": 0.041,
       "instance": "c7a.large",
       "memAllocMi": 3117,
+      "memCapMi": null,
       "memUsedMi": 900,
       "name": "ip-10-10-1-11.eu-central-1.compute.internal",
       "pool": "default",
+      "priceBasis": "spot-estimate",
+      "ready": true,
       "region": "eu-central-1",
+      "role": null,
+      "terminating": false,
+      "vcpu": null,
       "zone": "eu-central-1b"
     },
     {
       "capacity": "spot",
+      "capacityType": "spot",
       "cpuAllocM": 1930,
       "cpuUsedM": null,
       "created": "2026-11-20T10:00:00Z",
       "gpu": 0,
+      "gpuMemGiB": null,
+      "gpuMemTotalMi": null,
+      "gpuMemUsedMi": null,
+      "gpuName": "",
       "gpuProduct": "",
-      "hourly": 0.0,
+      "gpus": [],
+      "group": null,
+      "hourly": null,
       "instance": "c5d.large",
       "memAllocMi": 3117,
+      "memCapMi": null,
       "memUsedMi": null,
       "name": "ip-10-10-1-12.eu-central-1.compute.internal",
       "pool": "default",
+      "priceBasis": "none",
+      "ready": true,
       "region": "eu-central-1",
+      "role": null,
+      "terminating": false,
+      "vcpu": null,
       "zone": "eu-central-1b"
     },
     {
       "capacity": "spot",
+      "capacityType": "spot",
       "cpuAllocM": 15890,
       "cpuUsedM": 800,
       "created": "2026-11-20T10:00:00Z",
       "gpu": 1,
+      "gpuMemGiB": null,
+      "gpuMemTotalMi": null,
+      "gpuMemUsedMi": null,
+      "gpuName": "L4",
       "gpuProduct": "NVIDIA L4",
+      "gpus": [
+        {
+          "idx": 0,
+          "memTotalMi": null,
+          "memUsedMi": null,
+          "util": 37
+        }
+      ],
+      "group": null,
       "hourly": 0.5791,
       "instance": "g6.4xlarge",
       "memAllocMi": 57629,
+      "memCapMi": null,
       "memUsedMi": 4096,
       "name": "ip-10-10-7-165.eu-central-1.compute.internal",
       "pool": "gpu-inference",
+      "priceBasis": "spot-estimate",
+      "ready": true,
       "region": "eu-central-1",
+      "role": null,
+      "terminating": false,
+      "vcpu": null,
       "zone": "eu-central-1b"
+    },
+    {
+      "capacity": "spot",
+      "capacityType": "spot",
+      "cpuAllocM": 1930,
+      "cpuUsedM": null,
+      "created": "2026-11-20T10:00:00Z",
+      "gpu": 0,
+      "gpuMemGiB": null,
+      "gpuMemTotalMi": null,
+      "gpuMemUsedMi": null,
+      "gpuName": "",
+      "gpuProduct": "",
+      "gpus": [],
+      "group": null,
+      "hourly": 0.041,
+      "instance": "c7a.large",
+      "memAllocMi": 3117,
+      "memCapMi": null,
+      "memUsedMi": null,
+      "name": "ip-10-10-9-99.eu-central-1.compute.internal",
+      "pool": "default",
+      "priceBasis": "spot-estimate",
+      "ready": false,
+      "region": "eu-central-1",
+      "role": null,
+      "terminating": false,
+      "vcpu": null,
+      "zone": "eu-central-1a"
+    },
+    {
+      "capacity": "spot",
+      "capacityType": "spot",
+      "cpuAllocM": 1930,
+      "cpuUsedM": null,
+      "created": "2026-11-20T10:00:00Z",
+      "gpu": 0,
+      "gpuMemGiB": null,
+      "gpuMemTotalMi": null,
+      "gpuMemUsedMi": null,
+      "gpuName": "",
+      "gpuProduct": "",
+      "gpus": [],
+      "group": null,
+      "hourly": 0.041,
+      "instance": "c7a.large",
+      "memAllocMi": 3117,
+      "memCapMi": null,
+      "memUsedMi": null,
+      "name": "ip-10-10-9-98.eu-central-1.compute.internal",
+      "pool": "default",
+      "priceBasis": "spot-estimate",
+      "ready": false,
+      "region": "eu-central-1",
+      "role": null,
+      "terminating": true,
+      "vcpu": null,
+      "zone": "eu-central-1a"
     }
   ],
   "pods": [
@@ -671,50 +1059,80 @@
       "created": "2026-11-20T10:00:00Z",
       "gpu": 1,
       "memReqMi": 16384,
+      "model": "qwen2-5-3b-instruct",
       "name": "qwen2-5-3b-instruct-vllm-654bd4bf49-42w75",
       "namespace": "inference",
       "node": "ip-10-10-7-165.eu-central-1.compute.internal",
-      "phase": "Running"
+      "phase": "Running",
+      "ready": false,
+      "restartCount": 0,
+      "startedAt": null,
+      "terminated": null,
+      "waiting": null
     },
     {
       "cpuReqM": 4000,
       "created": "2026-11-20T10:00:00Z",
       "gpu": 1,
       "memReqMi": 24576,
+      "model": "gemma-12b",
       "name": "gemma-12b-llmd-7c9d-abcde",
       "namespace": "inference",
       "node": "",
-      "phase": "Pending"
+      "phase": "Pending",
+      "ready": false,
+      "restartCount": 0,
+      "startedAt": null,
+      "terminated": null,
+      "waiting": null
     },
     {
       "cpuReqM": 4000,
       "created": "2026-11-20T09:57:00Z",
       "gpu": 1,
       "memReqMi": 24576,
+      "model": "mistral-7b",
       "name": "mistral-7b-llmd-5b7c9d6f4-k8x2p",
       "namespace": "inference",
       "node": "",
-      "phase": "Pending"
+      "phase": "Pending",
+      "ready": false,
+      "restartCount": 0,
+      "startedAt": null,
+      "terminated": null,
+      "waiting": null
     },
     {
       "cpuReqM": 250,
       "created": "2026-11-20T10:00:00Z",
       "gpu": 0,
       "memReqMi": 512,
+      "model": null,
       "name": "litellm-5d65d7c775-9ht95",
       "namespace": "ai-platform",
       "node": "ip-10-10-1-11.eu-central-1.compute.internal",
-      "phase": "Running"
+      "phase": "Running",
+      "ready": false,
+      "restartCount": 0,
+      "startedAt": null,
+      "terminated": null,
+      "waiting": null
     },
     {
       "cpuReqM": 50,
       "created": "2026-11-20T10:00:00Z",
       "gpu": 0,
       "memReqMi": 96,
+      "model": null,
       "name": "cluster-dashboard-df5b5bfc-hkd7p",
       "namespace": "ai-platform",
       "node": "ip-10-10-1-11.eu-central-1.compute.internal",
-      "phase": "Running"
+      "phase": "Running",
+      "ready": false,
+      "restartCount": 0,
+      "startedAt": null,
+      "terminated": null,
+      "waiting": null
     }
   ],
   "provisioning": [
@@ -736,6 +1154,58 @@
     "dcgm": true,
     "litellm": true
   },
+  "states": [
+    {
+      "budget": 720,
+      "kind": "model-waking",
+      "message": "waking from zero \u00b7 request held \u00b7 3m",
+      "model": "mistral-7b",
+      "obj": "inference/mistral-7b",
+      "phase": null,
+      "progress": null,
+      "since": 1795168620.0
+    },
+    {
+      "budget": 180,
+      "kind": "argo-outofsync",
+      "message": "models-inference \u00b7 out of sync 0s",
+      "model": null,
+      "obj": "argocd/models-inference",
+      "phase": null,
+      "progress": null,
+      "since": 1795168800.0
+    },
+    {
+      "budget": null,
+      "kind": "argo-progressing",
+      "message": "models-inference \u00b7 progressing 0s",
+      "model": null,
+      "obj": "argocd/models-inference",
+      "phase": null,
+      "progress": null,
+      "since": 1795168800.0
+    },
+    {
+      "budget": 180,
+      "kind": "node-joining",
+      "message": "ip-10-10-9-99 \u00b7 joining 0s",
+      "model": null,
+      "obj": "node/ip-10-10-9-99.eu-central-1.compute.internal",
+      "phase": null,
+      "progress": null,
+      "since": 1795168800.0
+    },
+    {
+      "budget": 600,
+      "kind": "waiting-for-capacity",
+      "message": "waiting for capacity 0s \u00b7 Karpenter: InsufficientCapacityError (trying other types)",
+      "model": "gemma-12b",
+      "obj": "inference/gemma-12b",
+      "phase": null,
+      "progress": null,
+      "since": 1795168800.0
+    }
+  ],
   "teams": [
     {
       "budget": 0.42,
@@ -749,5 +1219,11 @@
       "tokens": 9000
     }
   ],
-  "ts": 0
+  "ts": 0,
+  "windows": {
+    "gpu": "now",
+    "latency": "5m",
+    "now": "60s",
+    "traffic": "5m"
+  }
 }

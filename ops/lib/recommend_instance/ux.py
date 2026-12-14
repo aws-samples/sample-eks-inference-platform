@@ -18,11 +18,12 @@ class _AnsiPalette:
     GREEN  = "\033[32m"
     YELLOW = "\033[33m"
     RED    = "\033[31m"
+    BLUE   = "\033[34m"
     CYAN   = "\033[36m"
 
 
 class _NoPalette:
-    RESET = BOLD = DIM = GREEN = YELLOW = RED = CYAN = ""
+    RESET = BOLD = DIM = GREEN = YELLOW = RED = BLUE = CYAN = ""
 
 
 def _palette(emit_colour: bool) -> type:

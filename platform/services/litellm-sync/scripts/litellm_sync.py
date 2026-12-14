@@ -74,6 +74,7 @@ from sync_params import (  # noqa: F401 - re-exported: tests and readers find th
     KIND_NAME,
     KINDS,
     SERVING_GROUP,
+    SERVING_KINDS,
     _litellm_params_for,
     _model_alias,
     _params_drifted,
@@ -137,6 +138,12 @@ stop_event = threading.Event()
 # Set to run a reconcile pass now: after an entry was removed, a resource that
 # was refused its name may be entitled to it.
 _reconcile_now = threading.Event()
+# When every CR kind was last listed in one pass (monotonic seconds; None until
+# the first complete list at startup). The health probe fails until then, and
+# again once it is older than LIST_MAX_AGE_SEC: one failed pass is a hiccup,
+# two in a row is a controller that no longer sees its resources.
+_all_listed_at: float | None = None
+LIST_MAX_AGE_SEC = 2 * RECONCILE_INTERVAL_SEC + 120
 
 # Serializes ALL LiteLLM registry changes and the state below. The watch threads
 # (one per kind) and the reconcile thread would otherwise decide on the same
@@ -602,7 +609,11 @@ def _refresh_claims(custom: client.CustomObjectsApi) -> tuple[dict[str, list], b
                 continue        # keep what is known of this kind
             listed = {**listed, plural: items}
             _replace_kind(plural, [_claim_for(plural, o) for o in items if _standing(plural, o) == ("", "")])
-    return listed, len(listed) == len(KINDS)
+    complete = len(listed) == len(KINDS)
+    if complete:
+        global _all_listed_at
+        _all_listed_at = _now()
+    return listed, complete
 
 
 def _sweep() -> None:
@@ -662,40 +673,53 @@ def reconcile_loop() -> None:
 # Health server
 # ---------------------------------------------------------------------------
 
+def _health_status() -> tuple[int, str]:
+    """(HTTP status, body) for the probe.
+
+    Startup and every reconcile pass list every watched kind. Until one
+    complete pass has happened the watch and reconcile threads have not even
+    started, and after two failed passes in a row the controller no longer
+    sees its resources: in both cases it must not look healthy. (Listing only
+    vllmendpoints here, as before, left the pod green while another kind was
+    denied and nothing was being registered.)
+    """
+    listed_at = _all_listed_at
+    if listed_at is None:
+        return 503, "starting: not every CR kind has been listed yet"
+    age = _now() - listed_at
+    if age > LIST_MAX_AGE_SEC:
+        return 503, f"no complete list of the CR kinds for {int(age)} s"
+    try:
+        client.CustomObjectsApi().list_cluster_custom_object(
+            group=SERVING_GROUP, version=CR_VERSION, plural="vllmendpoints", limit=1,
+        )
+    except ApiException as e:
+        # ONLY 404 is benign: the CRD isn't installed (a Bedrock-only /
+        # kro=false install has no vllmendpoints CRD), and the watch/
+        # reconcile loops back off until it appears. Any OTHER status is a
+        # real fault the probe MUST surface — in particular 403/401 means
+        # the ServiceAccount can't list the CRs it exists to reconcile
+        # (broken/rolled-back RBAC), so the controller registers nothing;
+        # reporting healthy there would hide a dead controller behind a
+        # green probe.
+        if e.status == 404:
+            return 200, "ok (vllmendpoints CRD not installed)"
+        return 503, f"kubernetes API error {e.status}: {e.reason}"
+    except Exception as e:  # noqa: BLE001
+        return 503, str(e)
+    return 200, "ok"
+
+
 def _health_server() -> None:
-    """Tiny :8080 server — 200 when the K8s API is reachable and listable (or the
-    watched CRD is simply absent: 404); 503 on RBAC denial (403/401) or transport
-    failure, so a controller that can reconcile nothing never reports healthy."""
+    """Tiny :8080 server — 200 only when the controller can list its kinds."""
     import http.server
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
-            try:
-                client.CustomObjectsApi().list_cluster_custom_object(
-                    group=SERVING_GROUP, version=CR_VERSION, plural="vllmendpoints", limit=1,
-                )
-            except ApiException as e:
-                # ONLY 404 is benign: the CRD isn't installed (a Bedrock-only /
-                # kro=false install has no vllmendpoints CRD), and the watch/
-                # reconcile loops back off until it appears. Any OTHER status is a
-                # real fault the probe MUST surface — in particular 403/401 means
-                # the ServiceAccount can't list the CRs it exists to reconcile
-                # (broken/rolled-back RBAC), so the controller registers nothing;
-                # reporting healthy there would hide a dead controller behind a
-                # green probe.
-                if e.status != 404:
-                    self.send_response(503)
-                    self.end_headers()
-                    self.wfile.write(f"kubernetes API error {e.status}: {e.reason}".encode())
-                    return
-            except Exception as e:  # noqa: BLE001
-                self.send_response(503)
-                self.end_headers()
-                self.wfile.write(str(e).encode())
-                return
-            self.send_response(200)
+            status, body = _health_status()
+            self.send_response(status)
             self.end_headers()
-            self.wfile.write(b"ok")
+            self.wfile.write(body.encode())
 
         def log_message(self, *_: object) -> None:
             pass

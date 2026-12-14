@@ -28,10 +28,9 @@ rules:
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["get", "list", "watch"]
-  # KRO serving endpoints — read-only.
-  # Teams deploy models via git (workloads/models/team-<name>/, synced by ArgoCD)
-  # and can see their status in their namespace, but don't create/modify the CRs
-  # directly (that's the GitOps path).
+  # KRO serving endpoints — read-only. Operators deploy models (workloads/models/
+  # inference/, synced by Argo CD); a team sees the status of what is in its
+  # namespace and never creates or modifies the CRs itself.
   - apiGroups: ["kro.run"]
-    resources: ["vllmendpoints", "llmdendpoints", "llmddisaggendpoints"]
+    resources: ["vllmendpoints", "llmdendpoints", "llmddisaggendpoints", "multinodeendpoints"]
     verbs: ["get", "list", "watch"]

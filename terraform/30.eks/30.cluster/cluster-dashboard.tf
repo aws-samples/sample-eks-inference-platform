@@ -53,8 +53,13 @@ resource "kubernetes_config_map" "cluster_dashboard_links" {
 # conflict with ArgoCD self-heal) rather than IRSA. Requires the
 # eks-pod-identity-agent addon, installed by default on this cluster.
 #
+# Spot nodes are priced at their zone's current Spot price
+# (ec2:DescribeSpotPriceHistory): some types have no On-Demand price in a
+# region at all (p5e in eu-north-1 is sold as Spot and Capacity Blocks only).
+#
 # Read-only: the Price List API returns global pricing data, not account
-# resources, so Resource = "*" is the only valid scope.
+# resources, and DescribeSpotPriceHistory has no resource-level permissions,
+# so Resource = "*" is the only valid scope.
 ################################################################################
 resource "aws_iam_role" "dashboard_pricing" {
   count = local.capabilities.gitops ? 1 : 0
@@ -79,15 +84,22 @@ resource "aws_iam_role_policy" "dashboard_pricing" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Effect = "Allow"
-      Action = [
-        "pricing:GetProducts",
-        "pricing:DescribeServices",
-        "pricing:GetAttributeValues",
-      ]
-      Resource = "*"
-    }]
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "pricing:GetProducts",
+          "pricing:DescribeServices",
+          "pricing:GetAttributeValues",
+        ]
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ec2:DescribeSpotPriceHistory"]
+        Resource = "*"
+      },
+    ]
   })
 }
 

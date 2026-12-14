@@ -14,6 +14,8 @@ from dataclasses import dataclass
 
 HF_API = "https://huggingface.co/api/models/{}"
 HF_RAW_CONFIG = "https://huggingface.co/{}/resolve/main/config.json"
+HF_RAW_TOKENIZER_CONFIG = "https://huggingface.co/{}/resolve/main/tokenizer_config.json"
+HF_RAW_FILE = "https://huggingface.co/{}/resolve/main/{}"
 
 # Bytes per element for weights, by quantisation label.
 WEIGHT_BYTES = {
@@ -57,6 +59,12 @@ CLUSTER_EXCLUDED_FAMILIES = {
     "gpu-inference": frozenset({"g4dn", "g4ad", "p3", "p3dn", "p2"}),
     "gpu-shared":    frozenset({"g4dn", "g4ad"}),
 }
+# The largest GPU families have a NodePool of their own, gpu-large
+# (karpenter/large-gpu.yaml: local NVMe as scratch). gpu-inference's rendered
+# exclusion list adds them; both pools label their nodes workload-type
+# gpu-inference, so a dedicated model reaches either. karpenter.tf,
+# gpu_large_family_list, holds the same list.
+CLUSTER_LARGE_FAMILIES = frozenset({"p5", "p5e", "p5en", "p6-b200", "p6-b300"})
 # Families the NodePools add to that list on older Kubernetes versions: g7 needs
 # NVIDIA driver 595, which the Bottlerocket NVIDIA AMIs ship for Kubernetes 1.37
 # and later only (karpenter.tf, gpu_needs_driver_595). The cluster's version comes
@@ -100,7 +108,14 @@ class Instance:
     name:                str
     gpu:                 str
     num_gpus:            int
-    vram_gb:             int     # per GPU
+    # GPU memory per GPU in GiB, as EC2 reports it (DescribeInstanceTypes,
+    # GpuInfo MemoryInfo SizeInMiB, rounded down): what the fit, the context
+    # and the minVramPerGpuGiB floor (Karpenter's instance-gpu-memory) work
+    # from. A10G and L4 report 22,888 MiB and L40S 45,776 MiB, not the 24 and
+    # 48 GB they are sold as (summary_parts.gpu_label shows those); until
+    # 2026-12-09 they were 24 and 48 here, so a model sized to fill one could
+    # not be scheduled and its context was overstated.
+    vram_gb:             int
     vcpu:                int
     mem_gb:              int     # host RAM
     price_usd_h:         float   # us-east-1 on-demand, approximate fallback
@@ -161,40 +176,49 @@ INSTANCES: list[Instance] = [
     Instance("g4dn.12xlarge", "T4",         4, 16,  48, 192,  3.912,
              hbm_bandwidth_tb_s=0.32, compute_capability="7.5", arch_family="Turing"),
 
-    # g5 — A10G (no NVLink, Ampere)
-    Instance("g5.xlarge",     "A10G",       1, 24,   4,  16,  1.006,
+    # g5 — A10G, 24 GB (22,888 MiB) (no NVLink, Ampere)
+    Instance("g5.xlarge",     "A10G",       1, 22,   4,  16,  1.006,
              hbm_bandwidth_tb_s=0.60, compute_capability="8.6", arch_family="Ampere"),
-    Instance("g5.2xlarge",    "A10G",       1, 24,   8,  32,  1.212,
+    Instance("g5.2xlarge",    "A10G",       1, 22,   8,  32,  1.212,
              hbm_bandwidth_tb_s=0.60, compute_capability="8.6", arch_family="Ampere"),
-    Instance("g5.4xlarge",    "A10G",       1, 24,  16,  64,  1.624,
+    Instance("g5.4xlarge",    "A10G",       1, 22,  16,  64,  1.624,
              hbm_bandwidth_tb_s=0.60, compute_capability="8.6", arch_family="Ampere"),
-    Instance("g5.12xlarge",   "A10G",       4, 24,  48, 192,  5.672,
+    Instance("g5.12xlarge",   "A10G",       4, 22,  48, 192,  5.672,
              hbm_bandwidth_tb_s=0.60, compute_capability="8.6", arch_family="Ampere"),
-    Instance("g5.48xlarge",   "A10G",       8, 24, 192, 768, 16.288,
+    Instance("g5.48xlarge",   "A10G",       8, 22, 192, 768, 16.288,
              hbm_bandwidth_tb_s=0.60, compute_capability="8.6", arch_family="Ampere"),
 
-    # g6 — L4 (no NVLink, Ada — supports fp8)
-    Instance("g6.xlarge",     "L4",         1, 24,   4,  16,  0.805,
+    # g6 — L4, 24 GB (22,888 MiB) (no NVLink, Ada — supports fp8)
+    Instance("g6.xlarge",     "L4",         1, 22,   4,  16,  0.805,
              hbm_bandwidth_tb_s=0.30, compute_capability="8.9", arch_family="Ada"),
-    Instance("g6.2xlarge",    "L4",         1, 24,   8,  32,  0.978,
+    Instance("g6.2xlarge",    "L4",         1, 22,   8,  32,  0.978,
              hbm_bandwidth_tb_s=0.30, compute_capability="8.9", arch_family="Ada"),
-    Instance("g6.4xlarge",    "L4",         1, 24,  16,  64,  1.323,
+    Instance("g6.4xlarge",    "L4",         1, 22,  16,  64,  1.323,
              hbm_bandwidth_tb_s=0.30, compute_capability="8.9", arch_family="Ada"),
-    Instance("g6.12xlarge",   "L4",         4, 24,  48, 192,  4.602,
+    # g6.8xlarge: the cheapest GPU type with EFA (EC2 DescribeInstanceTypes,
+    # 2026-12-03: 1x L4, 32 vCPU, 128 GiB, 1 EFA interface; $2.0144/h in
+    # us-east-1). Used for multi-node serving of small models (the E2E).
+    Instance("g6.8xlarge",    "L4",         1, 22,  32, 128,  2.0144,
              hbm_bandwidth_tb_s=0.30, compute_capability="8.9", arch_family="Ada"),
-    Instance("g6.48xlarge",   "L4",         8, 24, 192, 768, 13.350,
+    Instance("g6.12xlarge",   "L4",         4, 22,  48, 192,  4.602,
+             hbm_bandwidth_tb_s=0.30, compute_capability="8.9", arch_family="Ada"),
+    Instance("g6.48xlarge",   "L4",         8, 22, 192, 768, 13.350,
              hbm_bandwidth_tb_s=0.30, compute_capability="8.9", arch_family="Ada"),
 
-    # g6e — L40S (no NVLink, Ada — supports fp8; prefer PP over TP for multi-GPU)
-    Instance("g6e.xlarge",    "L40S",       1, 48,   4,  32,  1.861,
+    # g6e — L40S, 48 GB (45,776 MiB) (no NVLink, Ada — supports fp8; prefer PP over TP for multi-GPU)
+    Instance("g6e.xlarge",    "L40S",       1, 44,   4,  32,  1.861,
              hbm_bandwidth_tb_s=0.86, compute_capability="8.9", arch_family="Ada"),
-    Instance("g6e.2xlarge",   "L40S",       1, 48,   8,  64,  2.242,
+    Instance("g6e.2xlarge",   "L40S",       1, 44,   8,  64,  2.242,
              hbm_bandwidth_tb_s=0.86, compute_capability="8.9", arch_family="Ada"),
-    Instance("g6e.4xlarge",   "L40S",       1, 48,  16, 128,  3.004,
+    Instance("g6e.4xlarge",   "L40S",       1, 44,  16, 128,  3.004,
              hbm_bandwidth_tb_s=0.86, compute_capability="8.9", arch_family="Ada"),
-    Instance("g6e.12xlarge",  "L40S",       4, 48,  48, 384, 10.493,
+    # g6e.8xlarge: the cheapest L40S type with EFA (EC2 DescribeInstanceTypes
+    # and the Price List, us-east-1, 2026-12-03).
+    Instance("g6e.8xlarge",   "L40S",       1, 44,  32, 256,  4.52856,
              hbm_bandwidth_tb_s=0.86, compute_capability="8.9", arch_family="Ada"),
-    Instance("g6e.48xlarge",  "L40S",       8, 48, 192, 1536, 30.131,
+    Instance("g6e.12xlarge",  "L40S",       4, 44,  48, 384, 10.493,
+             hbm_bandwidth_tb_s=0.86, compute_capability="8.9", arch_family="Ada"),
+    Instance("g6e.48xlarge",  "L40S",       8, 44, 192, 1536, 30.131,
              hbm_bandwidth_tb_s=0.86, compute_capability="8.9", arch_family="Ada"),
 
     # g7 — RTX PRO 4500 Blackwell Server Edition, 32 GB GDDR7 (no NVLink;
@@ -235,12 +259,24 @@ INSTANCES: list[Instance] = [
              hbm_bandwidth_tb_s=2.039, compute_capability="8.0", arch_family="Ampere"),
 
     # p5 / p5e / p5en — H100 / H200 (NVLink, Hopper — supports fp8)
+    # 2026-12-06: 1x H100 80GB, 16 vCPU, 256 GiB, $6.88/h On-Demand (us-west-2).
+    # Offered in every us-west-2 zone; the cheapest way to one H100.
+    Instance("p5.4xlarge",    "H100 80GB",  1, 80, 16, 256, 6.880,
+             hbm_bandwidth_tb_s=3.35, compute_capability="9.0", arch_family="Hopper"),
     Instance("p5.48xlarge",   "H100 80GB",  8, 80, 192, 2048, 98.320, has_nvlink=True,
              hbm_bandwidth_tb_s=3.35, compute_capability="9.0", arch_family="Hopper"),
     Instance("p5e.48xlarge",  "H200 141GB", 8, 141, 192, 2048, 118.020, has_nvlink=True,
              hbm_bandwidth_tb_s=4.80, compute_capability="9.0", arch_family="Hopper"),
     Instance("p5en.48xlarge", "H200 141GB", 8, 141, 192, 2048, 124.000, has_nvlink=True,
              hbm_bandwidth_tb_s=4.80, compute_capability="9.0", arch_family="Hopper"),
+
+    # p6-b200 — B200 Blackwell (NVLink; native fp4/mxfp4 tensor cores). From EC2
+    # DescribeInstanceTypes (us-east-1, 2026-12-03): 8x B200 at 183,359 MiB
+    # (179 GiB, the binary figure as for p6-b300), 2 TiB host memory, 192 vCPU;
+    # on-demand $113.93/h in us-east-1. Usually procured via Capacity Blocks.
+    Instance("p6-b200.48xlarge", "B200 180GB", 8, 179, 192, 2048, 113.9328,
+             has_nvlink=True, hbm_bandwidth_tb_s=8.00, compute_capability="10.0",
+             arch_family="Blackwell", needs_capacity_block=True),
 
     # p6-b300 — B300 Blackwell Ultra (NVLink; native fp4/mxfp4 tensor cores).
     # EC2 reports 275,040 MiB/GPU (= 288 GB marketing ≈ 268 GiB); vram_gb uses
@@ -253,6 +289,56 @@ INSTANCES: list[Instance] = [
              has_nvlink=True, hbm_bandwidth_tb_s=8.00, compute_capability="10.0",
              arch_family="Blackwell", needs_capacity_block=True),
 ]
+
+
+# EFA interfaces per instance type (EC2 DescribeInstanceTypes,
+# NetworkInfo.EfaInfo.MaximumEfaInterfaces, 2026-12-03). A type missing here
+# has no EFA. A MultiNodeEndpoint requests this many per node (efaPerNode).
+EFA_INTERFACES = {
+    "g4dn.12xlarge": 1, "g5.12xlarge": 1, "g5.48xlarge": 1,
+    "g6.8xlarge": 1, "g6.12xlarge": 1, "g6.48xlarge": 1,
+    "g6e.8xlarge": 1, "g6e.12xlarge": 1, "g6e.48xlarge": 4,
+    "g7.8xlarge": 1, "g7.12xlarge": 1, "g7.24xlarge": 1, "g7.48xlarge": 2,
+    "g7e.8xlarge": 1, "g7e.12xlarge": 1, "g7e.24xlarge": 2, "g7e.48xlarge": 4,
+    "p4d.24xlarge": 4, "p4de.24xlarge": 4,
+    "p5.48xlarge": 32, "p5e.48xlarge": 32, "p5en.48xlarge": 16,
+    "p6-b200.48xlarge": 8, "p6-b300.48xlarge": 16,
+}
+
+
+# The instance types the region in use offers (EC2 DescribeInstanceTypeOfferings),
+# set once per run by the CLI; None = unknown, nothing is left out. Every
+# candidate search consults region_offers().
+_REGION_OFFERINGS: frozenset[str] | None = None
+
+
+def set_region_offerings(names: frozenset[str] | None) -> None:
+    global _REGION_OFFERINGS
+    _REGION_OFFERINGS = frozenset(names) if names is not None else None
+
+
+def region_offers(inst: Instance) -> bool:
+    """False only when the region's list is known and lacks `inst`."""
+    return _REGION_OFFERINGS is None or inst.name in _REGION_OFFERINGS
+
+
+def efa_interfaces(inst: Instance) -> int:
+    return EFA_INTERFACES.get(inst.name, 0)
+
+
+# Instance types whose EFA bandwidth can carry tensor parallelism across nodes
+# (an all-reduce on every layer crosses the network): 3,200 Gbps per node or
+# more (EC2 accelerated computing specs: p5, p5e, p5en, p6-b200 3,200 Gbps;
+# p6-b300 6,400 Gbps). The others (100-400 Gbps) keep tensor parallel inside a
+# node and pipeline parallel across nodes, where only the activations between
+# stages cross the network.
+TP_ACROSS_NODES_TYPES = frozenset({"p5.48xlarge", "p5e.48xlarge", "p5en.48xlarge",
+                                   "p6-b200.48xlarge", "p6-b300.48xlarge"})
+
+
+def dedicated_nodepool(inst: Instance) -> str:
+    """The NodePool that launches `inst` for a model with GPUs of its own."""
+    return "gpu-large" if inst.family in CLUSTER_LARGE_FAMILIES else "gpu-inference"
 
 
 def nodepool_refusal(inst: Instance, nodepool: str) -> str | None:

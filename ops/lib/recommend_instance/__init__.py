@@ -1,8 +1,12 @@
 """recommend-instance.py — Right-size EC2 GPU instances for an LLM on this EKS platform.
 
 Reads model architecture from HuggingFace, estimates VRAM requirements, and
-recommends the cheapest instance that fits — with the right parallelism strategy
-(TP, PP, or TP×PP) based on vLLM best practices and GPU interconnect topology.
+weighs every way to serve the model in the region: one node of each GPU
+instance type, and groups of 2 to 8 nodes. A recipe with its own vLLM image
+puts the GPUs it was published for first; otherwise the cheapest option at a
+usable speed wins, one node before a group (choice.py). The output lists the
+alternatives with what sets them apart. Each option gets the right parallelism
+(TP, PP, DP) based on vLLM best practices and GPU interconnect topology.
 Adds a bandwidth-aware throughput model on top of VRAM sizing:
   - HBM bandwidth in the instance catalog → decode tok/s estimation
   - Per-instance single-stream + concurrent tok/s/user estimates
@@ -11,11 +15,10 @@ Adds a bandwidth-aware throughput model on top of VRAM sizing:
   - max_num_seqs emitted in the generated YAML
   - MoE bandwidth annotation (active vs total params)
 
-Supports two modes (auto-selected based on whether one instance can handle --users):
-  1. Single-instance sizing: pick the best GPU for one replica
-  2. Fleet scaling: recommend instance type + replica count when one instance
-     can't serve all users — validated against the per-user throughput SLO
-     (--target-tok-s) when set
+With --users, each instance type is sized as a fleet: the replicas it needs for
+the users at a usable speed, or at --target-tok-s when set. The default tier is
+VLLMEndpoint; use --tier llm-d for autoscaling, or --tier llm-d-disagg for a
+recipe-backed prefill/decode split.
 
 Parallelism strategy (per https://docs.vllm.ai/en/latest/serving/parallelism_scaling/):
   - Tensor Parallelism (TP): shards each layer's weights across GPUs (prefers NVLink)
@@ -41,7 +44,7 @@ Examples:
   # Quantised 32B model — int4 cuts VRAM in half
   ./platformctl new-model Qwen/Qwen2.5-32B-Instruct --quant int4
 
-  # 50 concurrent users — auto-scales to fleet if one instance can't handle it
+  # 50 concurrent users — a fixed-replica VLLMEndpoint (add --tier llm-d to autoscale)
   ./platformctl new-model meta-llama/Llama-3.1-8B-Instruct --users 50
 
   # 100 users with latency SLO — forces faster GPUs and more replicas
@@ -56,18 +59,21 @@ Examples:
   # Budget-conscious: cap at $5/hr per instance
   ./platformctl new-model Qwen/Qwen2.5-32B-Instruct --quant int4 --max-price 5
 
-  # Recommend AND deploy: write the YAML, commit, and push (ArgoCD picks it up)
-  ./platformctl new-model Qwen/Qwen2.5-3B-Instruct --deploy
+  # Recommend AND deploy: write the YAML, commit, and push (ArgoCD picks it up),
+  # then follow it until it answers a test request (--no-wait: return at once)
+  ./platformctl new-model Qwen/Qwen2.5-1.5B-Instruct --deploy
 
-  # Choose the serving tier (default auto: a fleet -> LLMDEndpoint, a single
-  # replica -> VLLMEndpoint). The llm-d scale tier bakes
-  # in KV/prefix/load-aware routing, with the routingProfile picked from the
-  # workload (chat/rag/code -> prefix; batch/summarization -> throughput):
+  # Follow a deployed model again: where it is, or why it is stuck
+  ./platformctl new-model --status qwen2-5-1-5b-instruct
+
+  # Choose the serving tier. Default auto: VLLMEndpoint. llm-d adds
+  # KV/prefix/load-aware routing and autoscaling (scale to zero with
+  # --min-replicas 0); llm-d-disagg needs the recipe's pd_cluster rendering:
   ./platformctl new-model Qwen/Qwen2.5-32B-Instruct --workload chat --users 100 --tier llm-d
 
   # Remove a deployed model: delete its YAML, commit, push (ArgoCD prunes it,
   # LiteLLM deregisters it). No model lookup — just the name.
-  ./platformctl new-model --undeploy qwen2-5-3b-instruct"""
+  ./platformctl new-model --undeploy qwen2-5-1-5b-instruct"""
 
 from .cli import main
 

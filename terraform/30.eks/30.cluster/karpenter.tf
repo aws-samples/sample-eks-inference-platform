@@ -83,7 +83,7 @@ resource "aws_iam_role_policy_attachment" "karpenter_node" {
 ################################################################################
 module "karpenter" {
   source  = "terraform-aws-modules/eks/aws//modules/karpenter"
-  version = "21.29.0"
+  version = "21.30.2"
 
   create = local.capabilities.autoscaling
 
@@ -131,7 +131,7 @@ module "karpenter" {
 ################################################################################
 locals {
   # One pin for the controller and its CRDs.
-  karpenter_chart_version = "1.15.2"
+  karpenter_chart_version = "1.15.4"
 }
 
 # Karpenter's CRDs, rendered from the same chart version and applied BEFORE the
@@ -249,8 +249,12 @@ locals {
   gpu_inference_excluded_families_base = ["g4dn", "g4ad", "p3", "p3dn", "p2"]
   gpu_shared_excluded_families_base    = ["g4dn", "g4ad"]
   gpu_refused_for_driver               = local.gpu_driver_595_ok ? [] : local.gpu_needs_driver_595
-  gpu_inference_excluded_families      = jsonencode(concat(local.gpu_inference_excluded_families_base, local.gpu_refused_for_driver))
-  gpu_shared_excluded_families         = jsonencode(concat(local.gpu_shared_excluded_families_base, local.gpu_refused_for_driver))
+  # The largest GPU nodes have a pool of their own (karpenter/large-gpu.yaml,
+  # local NVMe as scratch); gpu-inference no longer launches them.
+  gpu_large_family_list           = ["p5", "p5e", "p5en", "p6-b200", "p6-b300"]
+  gpu_large_families              = jsonencode(local.gpu_large_family_list)
+  gpu_inference_excluded_families = jsonencode(concat(local.gpu_inference_excluded_families_base, local.gpu_large_family_list, local.gpu_refused_for_driver))
+  gpu_shared_excluded_families    = jsonencode(concat(local.gpu_shared_excluded_families_base, local.gpu_refused_for_driver))
 
   gpu_capacity_types = join(", ", [
     for t in concat(
@@ -281,6 +285,7 @@ data "kubectl_path_documents" "karpenter_manifests" {
     gpu_capacity_types                = local.gpu_capacity_types
     gpu_inference_excluded_families   = local.gpu_inference_excluded_families
     gpu_shared_excluded_families      = local.gpu_shared_excluded_families
+    gpu_large_families                = local.gpu_large_families
   }
   depends_on = [
     module.eks
@@ -313,6 +318,7 @@ data "kubectl_path_documents" "karpenter_manifests_dummy" {
     gpu_capacity_types                = local.gpu_capacity_types
     gpu_inference_excluded_families   = local.gpu_inference_excluded_families
     gpu_shared_excluded_families      = local.gpu_shared_excluded_families
+    gpu_large_families                = local.gpu_large_families
   }
 }
 

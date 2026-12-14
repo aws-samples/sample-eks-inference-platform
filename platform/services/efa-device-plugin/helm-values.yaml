@@ -1,0 +1,15 @@
+# EFA device plugin (chart aws-efa-k8s-device-plugin, pinned in
+# argocd/bootstrap/templates/platform.yaml). Advertises each node's EFA
+# interfaces as vpc.amazonaws.com/efa. The chart restricts its DaemonSet to
+# EFA-capable instance types (supportedInstanceLabels); GPU nodes carry the
+# nvidia.com/gpu taint, so it must tolerate it to reach them.
+tolerations:
+  - key: nvidia.com/gpu
+    operator: Exists
+    effect: NoSchedule
+# Only on nodes launched with EFA interfaces: a MultiNodeEndpoint with
+# efaPerNode > 0 asks for ai-platform/efa=present, which the gpu-inference and
+# gpu-large NodePools allow. On an EFA-capable type launched without EFA the
+# plugin finds no device and crash-loops (tests/test_efa_nodes.py).
+nodeSelector:
+  ai-platform/efa: present

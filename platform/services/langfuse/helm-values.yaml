@@ -65,6 +65,11 @@ langfuse:
       valueFrom: { secretKeyRef: { name: sso-secrets, key: langfuse-client-secret, optional: true } }
     - name: AUTH_CUSTOM_ISSUER
       valueFrom: { secretKeyRef: { name: sso-secrets, key: issuer, optional: true } }
+    # How long a sign-in waits for each answer from the identity provider, in
+    # milliseconds. NextAuth's own limit is 3.5 s: one slow answer (a DNS
+    # lookup retried after 5 s) sends the user back to the sign-in page.
+    - name: AUTH_SSO_TIMEOUT
+      value: "15000"
     # Auto-provision SSO users into the platform org with a baseline role.
     # OSS Langfuse supports only ONE default role (no per-group mapping — that
     # needs Enterprise/SCIM); the break-glass init admin remains OWNER.
@@ -172,6 +177,20 @@ clickhouse:
 # password from langfuse-valkey-auth (key `default`).
 redis:
   deploy: true
+  # Valkey keeps its data on one EBS volume, which attaches to one node. The
+  # sub-chart's default, RollingUpdate, starts the new pod before it stops the
+  # old one: on another node the new pod waits for the volume for ever (half of
+  # the upgrades to v2026.12.2 in testing), and on the same node two Valkey
+  # processes share one data directory. Recreate stops the old pod first.
+  deploymentStrategy: Recreate
+  # A name of its own (the chart's default is langfuse-redis, used up to
+  # v2026.12.1): the strategy of an existing Deployment cannot become Recreate
+  # through Argo CD's server-side apply (the API server rejects it while the
+  # object carries the rollingUpdate defaults it wrote itself, and the app
+  # stays in ComparisonError). Under a new name Argo CD creates the Deployment
+  # with Recreate and removes the old one with its volume. Langfuse's Redis URL
+  # follows the name. Do not rename it back. tests/test_single_writer_volumes.py
+  fullnameOverride: langfuse-valkey
   auth:
     username: default
     existingSecret: langfuse-valkey-auth
@@ -182,7 +201,7 @@ redis:
   image:
     registry: docker.io
     repository: valkey/valkey
-    tag: "8.1.11-alpine@sha256:2602ace2be6569bc2bbb06f873776516ab9089821525be34f4305c67eb9db02a"
+    tag: "8.1.13-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f"
   # Binds the cluster default StorageClass: `gp3` on classic/self-managed
   # clusters, `auto-ebs-sc` on EKS Auto Mode (terraform/30.eks/30.cluster/main.tf).
   # Do not pin a class here: `gp3` does not exist in Auto Mode.
@@ -199,7 +218,7 @@ s3:
   # The sub-chart's tag (its appVersion), pinned by digest like Valkey.
   image:
     repository: chrislusf/seaweedfs
-    tag: "4.54@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15"
+    tag: "4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f"
   auth:
     rootUser: langfuse
     existingSecret: langfuse-s3-auth
@@ -278,7 +297,7 @@ extraManifests:
               type: RuntimeDefault
           containers:
             - name: cleanup
-              image: alpine/k8s:1.37.2
+              image: alpine/k8s:1.37.4
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:

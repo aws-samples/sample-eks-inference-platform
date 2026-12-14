@@ -30,10 +30,14 @@ git remote add upstream <url of the repository you forked from>
 Useful variations:
 
 ```bash
-./platformctl upgrade <env> --plan-only        # show what the next release would change; change nothing
+./platformctl upgrade <env> --plan-only        # show what the next release would change; change nothing in AWS
 ./platformctl upgrade <env> --to v2026.12.0    # stop at this release instead of the newest
 ./platformctl upgrade <env> --yes              # do not ask after each release's notes
 ```
+
+`--plan-only` can still merge/reset the local checkout and writes saved plan
+files under `terraform/tf-plans/` (they contain secrets in plain text; keep them
+local). Do not interrupt it.
 
 If a release changed a file that you also edited, the merge stops with the
 list of conflicting files. Resolve them, `git add -A && git commit`, and run
@@ -68,7 +72,7 @@ For each release:
 1. **Checks.** The working tree is clean (gitignored files such as your
    tfvars do not count). The branch has an upstream and HEAD contains it. The
    kubectl context `<env>` is current and its API is reachable (skipped with
-   `--plan-only`).
+   `--plan-only`). Run `./platformctl use <env>` first if it is not.
 2. **Release path.** The deployed release is the one the environment recorded
    at its last upgrade (ConfigMap `platform-release` in namespace
    `ai-platform`). Environments installed before that record existed fall back
@@ -213,7 +217,7 @@ changes the second time.
 | Checks, release notes (steps 1 to 5) | Nothing changed in the environment. The release is merged in your checkout, not pushed | Fix what the message says, rerun: it continues with that release. To drop the merge instead: `git reset --hard ORIG_HEAD` |
 | Plan guard (step 6 or 7) | Nothing applied in that stage | See [When the plan guard stops](#when-the-plan-guard-stops) |
 | Terraform plan or apply of a stage (step 7) | Earlier stages applied, nothing pushed. Argo CD still runs the previous release's manifests | Fix the cause (often credentials, quotas or the API allowlist: `./platformctl allow-ip <env>`), rerun `upgrade` |
-| Push rejected (step 8) | Terraform applied, nothing pushed | Someone pushed in the meantime. `git pull --no-rebase`, `git push`, then `./platformctl status <env> --check` |
+| Push rejected (step 8) | Terraform applied, nothing pushed | Someone pushed in the meantime. `git pull --no-rebase`, then rerun `./platformctl upgrade <env>`: it pushes, waits for convergence and records the release. Do not push the merge by hand |
 | Argo CD not converged or `status --check` failed (steps 9, 10) | Everything applied and pushed; the environment is still recorded on the previous release | Inspect the listed applications (`kubectl get applications -n argocd`). When they are healthy, rerun `upgrade`: Terraform plans no changes, the checks run again, and the release is recorded |
 | A later release of several (step 12) | The earlier releases are applied, pushed and recorded | Fix the cause, rerun `upgrade`; it continues with the release that stopped |
 

@@ -38,6 +38,8 @@ log = logging.getLogger("dashboard.api")
 HEARTBEAT_S = 15
 MIN_SECTION_GAP_S = 1.0
 MAX_STREAMS = 8
+MAX_CONNECTIONS = 64         # concurrent sockets; one thread each, so it bounds threads too
+IDLE_TIMEOUT_S = 120         # a socket that sends or accepts nothing for this long is closed
 MAX_BODY_BYTES = 64 * 1024   # no route uses a request body; one up to this size is read and dropped
 _INV = re.compile(r"^/api/v1/investigations(?:/([^/]+))?(?:/(approve|dismiss))?/?$")
 _QUIET = ("/api/v1/health/", "/api/v1/stream")
@@ -108,6 +110,12 @@ def make_handler(app, html_dir: str, fonts_dir: str | None = None):
 
     class Handler(http.server.SimpleHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        # StreamRequestHandler applies this to the socket. A client that stalls
+        # mid-headers or mid-body must not hold a thread and a file descriptor
+        # forever. Longer than the 90 s after which oauth2-proxy closes an idle
+        # upstream connection itself, so this server never closes one the proxy
+        # is about to reuse.
+        timeout = IDLE_TIMEOUT_S
 
         def __init__(self, *a, **kw):
             super().__init__(*a, directory=html_dir, **kw)
@@ -138,7 +146,12 @@ def make_handler(app, html_dir: str, fonts_dir: str | None = None):
                 status, error = refusal
                 self._json(status, {"error": error}, {"Connection": "close"})
                 return False
-            if len(self.rfile.read(length)) != length:
+            try:
+                received = self.rfile.read(length)
+            except (TimeoutError, OSError):
+                self.close_connection = True
+                return False
+            if len(received) != length:
                 self.close_connection = True
                 return False
             return True
@@ -345,6 +358,34 @@ def _is_uuid(s: str) -> bool:
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    max_connections = MAX_CONNECTIONS
+
+    def __init__(self, server_address, handler_cls):
+        # One thread per socket: bound both, or a client that opens connections
+        # and never finishes a request exhausts threads and file descriptors.
+        self._slots = threading.BoundedSemaphore(self.max_connections)
+        super().__init__(server_address, handler_cls)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            try:
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\n"
+                                b"Connection: close\r\nContent-Length: 0\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
 
 def serve(app, port: int, html_dir: str, fonts_dir: str | None = None) -> None:

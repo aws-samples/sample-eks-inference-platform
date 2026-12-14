@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from shell_helpers import function as _function
+
 ROOT = Path(__file__).resolve().parents[1]
 STAGE = ROOT / "terraform/30.eks/30.cluster"
 sys.path.insert(0, str(ROOT / "ops/lib"))
@@ -47,7 +49,9 @@ class TestNodePools:
         yaml_text = (STAGE / "karpenter" / f"{pool}.yaml").read_text(encoding="utf-8")
         assert f"values: ${{{placeholder}}}" in yaml_text
         tf = self._locals()
-        assert re.search(rf"{placeholder}\s*=\s*jsonencode\(concat\(local\.{placeholder}_base, local\.gpu_refused_for_driver\)\)", tf)
+        # gpu-inference also leaves the largest families to gpu-large (test_gpu_large_pool.py).
+        large = r"local\.gpu_large_family_list, " if pool == "gpu-inference" else ""
+        assert re.search(rf"{placeholder}\s*=\s*jsonencode\(concat\(local\.{placeholder}_base, {large}local\.gpu_refused_for_driver\)\)", tf)
         # Both renderings (the real one and the count-stabilising one) pass it.
         assert len(re.findall(rf"^\s*{placeholder}\s*=\s*local\.{placeholder}\s*$", tf, flags=re.M)) == 2
 
@@ -84,13 +88,6 @@ class TestRecommender:
         assert catalog.nodepool_refusal(BY_NAME["g7.2xlarge"], "gpu-inference") is None
 
 
-def _function(name: str) -> str:
-    text = (ROOT / "platformctl").read_text(encoding="utf-8")
-    m = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", text, flags=re.S | re.M)
-    assert m, name
-    return m.group(0)
-
-
 def test_new_model_is_told_the_clusters_kubernetes_version(tmp_path: Path) -> None:
     vars_dir = tmp_path / "00.global" / "vars"
     vars_dir.mkdir(parents=True)
@@ -98,9 +95,10 @@ def test_new_model_is_told_the_clusters_kubernetes_version(tmp_path: Path) -> No
     fake = tmp_path / "recommend-instance.py"
     fake.write_text('import os\nprint("K8S=" + os.environ.get("PLATFORM_KUBERNETES_VERSION", ""))\n')
     text = (ROOT / "platformctl").read_text(encoding="utf-8")
-    helpers = _function("resolve_env") + "\n".join(line for line in text.splitlines() if line.startswith("tfvar_kubernetes_version()")) + "\n"
+    helpers = _function("resolve_env") + _function("env_source") + 'warn(){ echo "WARN $*" >&2; }\n' + "\n".join(line for line in text.splitlines() if line.startswith("tfvar_kubernetes_version()")) + "\n"
     script = (f'set -euo pipefail\nTF_DIR="{tmp_path}"\nLIB_DIR="{tmp_path}"\nCLUSTER_STAGE=x\n'
               f'ACTIVE_ENV_FILE="{tmp_path}/none"\nneed(){{ :; }}\ndie(){{ echo "DIE $*"; exit 1; }}\n'
+              'model_cache_bucket(){ :; }\npin_region(){ :; }\n'   # tested on their own
               + helpers + _function("cmd_new_model") + "cmd_new_model org/m\n")
     env = {**os.environ, "PLATFORM_ENV": "dev"}
     env.pop("PLATFORM_KUBERNETES_VERSION", None)
@@ -108,3 +106,26 @@ def test_new_model_is_told_the_clusters_kubernetes_version(tmp_path: Path) -> No
     assert r.returncode == 0, r.stdout + r.stderr
     assert "K8S=1.36" in r.stdout
     assert "tfvar_kubernetes_version()" in text
+
+
+@pytest.mark.parametrize("tfvars", ['region = "us-west-2"\n', None])
+def test_new_model_runs_when_the_env_has_no_kubernetes_version(tmp_path: Path, tfvars) -> None:
+    """An active env whose tfvars set no kubernetes_version (or that has no
+    tfvars, e.g. one removed after a teardown): under set -euo pipefail the
+    failed grep ended new-model before it printed a line."""
+    vars_dir = tmp_path / "00.global" / "vars"
+    vars_dir.mkdir(parents=True)
+    if tfvars is not None:
+        (vars_dir / "dev.tfvars").write_text(tfvars)
+    fake = tmp_path / "recommend-instance.py"
+    fake.write_text('import os\nprint("RAN K8S=" + os.environ.get("PLATFORM_KUBERNETES_VERSION", ""))\n')
+    text = (ROOT / "platformctl").read_text(encoding="utf-8")
+    helpers = _function("resolve_env") + _function("env_source") + 'warn(){ echo "WARN $*" >&2; }\n' + "\n".join(line for line in text.splitlines() if line.startswith("tfvar_kubernetes_version()")) + "\n"
+    script = (f'set -euo pipefail\nTF_DIR="{tmp_path}"\nLIB_DIR="{tmp_path}"\nCLUSTER_STAGE=x\n'
+              f'ACTIVE_ENV_FILE="{tmp_path}/none"\nneed(){{ :; }}\ndie(){{ echo "DIE $*"; exit 1; }}\n'
+              'model_cache_bucket(){ :; }\npin_region(){ :; }\n'
+              + helpers + _function("cmd_new_model") + "cmd_new_model org/m\n")
+    env = {**os.environ, "PLATFORM_ENV": "dev"}
+    env.pop("PLATFORM_KUBERNETES_VERSION", None)
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=30)
+    assert r.returncode == 0 and "RAN K8S=" in r.stdout, r.stdout + r.stderr

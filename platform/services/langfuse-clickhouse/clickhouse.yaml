@@ -49,7 +49,11 @@ spec:
           type: RuntimeDefault
       containers:
         - name: clickhouse
-          image: clickhouse/clickhouse-server:26.8.39.19@sha256:a42be7a55bbbe15a062afb72759564be70c92bf020265bf8d8011af73c95b98c
+          # 26.8.59.11 is the newest 26.8 patch Langfuse migrates on a fresh install: 26.8.60 and
+          # newer refuse its ClickHouse migration 48 (ALTER TABLE ... MODIFY SETTING
+          # enable_block_number_column / enable_block_offset_column), and Langfuse then
+          # crash-loops on a dirty migration. Bisected 2026-12-11 with Langfuse 4.94.0.
+          image: clickhouse/clickhouse-server:26.8.59.11@sha256:f6360d71faa7a8c738407bc8af6451314ad4768d691624e74371d3de017ec5a6
           ports:
             - name: http
               containerPort: 8123

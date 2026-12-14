@@ -1,7 +1,7 @@
 """What a commit to the workloads repository can create, and where.
 
 Models are served from the `inference` namespace only, and teams are onboarded
-in `ai-platform` only. Argo CD used to accept every self-service kind in every
+in `ai-platform` only. Argo CD used to accept every workload kind in every
 one of `ai-platform`, `inference` and `team-*`: an `AITeam` or a `BedrockModel`
 could be committed in a directory meant for one team's models. Each directory
 now has a project that allows exactly its kinds in exactly its namespace:
@@ -27,7 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "argocd/bootstrap"
 REPO = "https://example.com/org/workloads.git"
 MODEL_KINDS = {("kro.run", "VLLMEndpoint"), ("kro.run", "LLMDEndpoint"),
-               ("kro.run", "LLMDDisaggEndpoint"), ("bedrock.ai-platform", "BedrockModel")}
+               ("kro.run", "LLMDDisaggEndpoint"), ("kro.run", "MultiNodeEndpoint"),
+               ("bedrock.ai-platform", "BedrockModel")}
 
 
 def _docs(name: str) -> list[dict]:
@@ -95,15 +96,40 @@ class TestApplications:
     def test_models_come_from_the_inference_directory_only(self) -> None:
         appset = _appset("workloads-models")
         (generator,) = appset["spec"]["generators"]
-        assert generator["git"]["directories"] == [{"path": "workloads/models/inference"}]
+        assert generator == {"list": {"elements": [
+            {"name": "models-inference", "path": "workloads/models/inference", "namespace": "inference"}]}}
 
     def test_the_models_application_keeps_its_name_and_namespace(self) -> None:
         # Existing installs have `models-inference`; a new name would delete and
-        # recreate the Application.
+        # recreate the Application, and its models with it.
         template = _appset("workloads-models")["spec"]["template"]
-        assert template["metadata"]["name"] == "models-{{.path.basename}}"
-        assert template["spec"]["destination"]["namespace"] == "{{.path.basename}}"
+        assert template["metadata"]["name"] == "{{.name}}"
+        assert template["spec"]["source"]["path"] == "{{.path}}"
+        assert template["spec"]["destination"]["namespace"] == "{{.namespace}}"
         assert template["spec"]["project"] == "ai-platform-workloads"
+
+    def test_the_models_application_exists_with_no_model(self) -> None:
+        """The Application used to come from a git directory generator, and the
+        directory held model files only: removing the last model removed the
+        directory, the ApplicationSet deleted the Application, and that deletion
+        removed the model. A model deployed while the deletion ran was created,
+        deleted with it, and created again minutes later, or never when the
+        earlier sync was still running (end-to-end test, 2026-12-11: a model
+        pushed 6 s after the last one was removed did not exist 25 minutes
+        later). The Application is now always there: a list
+        generator, and a file that keeps the directory in git."""
+        (generator,) = _appset("workloads-models")["spec"]["generators"]
+        assert "git" not in generator
+        # In git, not only on disk: a file that is not committed keeps nothing.
+        tracked = subprocess.run(["git", "ls-files", "--error-unmatch", "workloads/models/inference/README.md"],
+                                 cwd=ROOT, capture_output=True, text=True)
+        assert tracked.returncode == 0, "without a file the directory is not in git: 'app path does not exist'"
+
+    def test_removing_the_last_model_by_commit_alone_removes_it(self) -> None:
+        # Without allowEmpty, automated sync refuses a sync that leaves the
+        # Application with no resources, and the last model keeps running.
+        automated = _appset("workloads-models")["spec"]["template"]["spec"]["syncPolicy"]["automated"]
+        assert automated == {"prune": True, "selfHeal": True, "allowEmpty": True}
 
     def test_each_directory_runs_under_its_own_project(self) -> None:
         appset = _appset("workloads")

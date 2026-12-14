@@ -32,13 +32,17 @@ def client_factory(endpoint_region: str) -> Callable[[], object]:
 
 def fetch_ondemand(client, region: str, instance_type: str) -> float | None:
     """One instance type's on-demand Linux, shared-tenancy $/hr, or None."""
-    resp = client.get_products(ServiceCode="AmazonEC2", MaxResults=1, Filters=[
+    # On-Demand only: a type can also list a $0 CapacityBlock entry (p6-b200
+    # in eu-north-1), and some types have no On-Demand price in a region at all
+    # (p5e in eu-north-1: Spot and Capacity Blocks only; see SpotPrices).
+    resp = client.get_products(ServiceCode="AmazonEC2", MaxResults=10, Filters=[
         {"Type": "TERM_MATCH", "Field": "regionCode", "Value": region},
         {"Type": "TERM_MATCH", "Field": "instanceType", "Value": instance_type},
         {"Type": "TERM_MATCH", "Field": "operatingSystem", "Value": "Linux"},
         {"Type": "TERM_MATCH", "Field": "tenancy", "Value": "Shared"},
         {"Type": "TERM_MATCH", "Field": "preInstalledSw", "Value": "NA"},
         {"Type": "TERM_MATCH", "Field": "capacitystatus", "Value": "Used"},
+        {"Type": "TERM_MATCH", "Field": "marketoption", "Value": "OnDemand"},
     ])
     for item in resp.get("PriceList", []):
         terms = (json.loads(item).get("terms", {}) or {}).get("OnDemand", {}) or {}
@@ -87,6 +91,82 @@ class LivePrices:
             with self._lock:
                 self._prices.setdefault(region, {})[it] = p
         return failed
+
+    def get(self, region: str) -> dict[str, float]:
+        with self._lock:
+            return dict(self._prices.get(region, {}))
+
+
+# ---------------------------------------------------------------------------
+# Spot prices
+# ---------------------------------------------------------------------------
+
+SPOT_REFRESH_S = 600         # Spot prices change a few times a day at most
+
+
+def ec2_client_factory() -> Callable[[str], object]:
+    """A function that creates an EC2 client for a region (Spot price
+    history; needs ec2:DescribeSpotPriceHistory), with the timeouts above."""
+    def create(region: str):
+        import boto3
+        from botocore.config import Config
+        return boto3.client("ec2", region_name=region, config=Config(
+            connect_timeout=CONNECT_TIMEOUT_S, read_timeout=READ_TIMEOUT_S,
+            retries={"total_max_attempts": MAX_ATTEMPTS, "mode": "standard"}))
+    return create
+
+
+def fetch_spot(client, instance_types: tuple[str, ...]) -> dict[str, float]:
+    """{"<type>/<zone>": $/hr}: the Linux Spot price in effect now, per
+    instance type and zone (the newest entry of each), in one call."""
+    from datetime import datetime, timezone
+    resp = client.describe_spot_price_history(InstanceTypes=list(instance_types),
+                                              ProductDescriptions=["Linux/UNIX"],
+                                              StartTime=datetime.now(timezone.utc))
+    newest: dict[str, tuple] = {}
+    for item in resp.get("SpotPriceHistory", []) or []:
+        key = f'{item.get("InstanceType")}/{item.get("AvailabilityZone")}'
+        try:
+            price = float(item.get("SpotPrice"))
+        except (TypeError, ValueError):
+            continue
+        when = item.get("Timestamp")
+        if key not in newest or (when is not None and when > newest[key][0]):
+            newest[key] = (when, price)
+    return {k: round(v[1], 4) for k, v in newest.items()}
+
+
+class SpotPrices:
+    """Spot prices per region, fetched at most every SPOT_REFRESH_S (sooner
+    when a new instance type appears). A failed call keeps the last prices
+    and is reported, so Spot nodes fall back to the estimate in dashboard.cost."""
+
+    def __init__(self, client_factory: Callable[[str], object],
+                 monotonic: Callable[[], float] = time.monotonic):
+        self._client_factory, self._monotonic = client_factory, monotonic
+        self._clients: dict[str, object] = {}
+        self._prices: dict[str, dict[str, float]] = {}
+        self._fetched: dict[str, tuple[float, frozenset]] = {}
+        self._lock = threading.Lock()
+
+    def refresh(self, region: str, instance_types: tuple[str, ...]) -> str | None:
+        """Fetch when due; returns an error message, or None."""
+        if not region or not instance_types:
+            return None
+        wanted = frozenset(instance_types)
+        last = self._fetched.get(region)
+        if last and wanted <= last[1] and self._monotonic() - last[0] < SPOT_REFRESH_S:
+            return None
+        try:
+            if region not in self._clients:
+                self._clients[region] = self._client_factory(region)
+            prices = fetch_spot(self._clients[region], tuple(sorted(wanted)))
+        except Exception as e:  # denied (no IAM permission yet), throttled, unreachable
+            return f"no Spot prices ({type(e).__name__}: {str(e)[:120]})"
+        with self._lock:
+            self._prices[region] = prices
+        self._fetched[region] = (self._monotonic(), wanted)
+        return None
 
     def get(self, region: str) -> dict[str, float]:
         with self._lock:

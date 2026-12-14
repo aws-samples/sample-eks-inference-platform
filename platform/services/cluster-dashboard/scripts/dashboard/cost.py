@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 import math
 
+from dashboard.pods import owned_by
+
 # On-demand $/hr (Linux, shared tenancy) by region and instance type. Ships with
 # eu-central-1 (the reference deployment). Other regions come from the optional
 # `cluster-dashboard-node-prices` ConfigMap or the live Price List, so the
@@ -24,7 +26,9 @@ DEFAULT_PRICES_BY_REGION = {
         "m6g.large": 0.092, "m6g.xlarge": 0.184, "m5.large": 0.115, "m5.xlarge": 0.23, "r5.large": 0.152,
     },
 }
-SPOT_FACTOR = 0.35        # rough spot discount vs on-demand; real spot prices vary
+# Spot nodes cost their zone's Spot price (dashboard.pricing.SpotPrices).
+# Without one, this rough share of the On-Demand price, marked as an estimate.
+SPOT_FACTOR = 0.35
 HOURS_PER_MONTH = 730
 
 
@@ -89,29 +93,47 @@ def priced_instances(nodes: list[dict]) -> tuple[str, ...]:
                          if n.get("instance") and n.get("instance") != "unknown"}))
 
 
-def compute_cost(nodes: list[dict], region: str, prices: dict[str, float], live: bool) -> dict:
+def node_rate(node: dict, prices: dict[str, float], spot: dict[str, float]) -> tuple[float | None, str]:
+    """(node $/hr or None, basis): "spot" (its zone's Spot price),
+    "spot-estimate" (SPOT_FACTOR x On-Demand), "on-demand", or "none"."""
+    base = prices.get(node["instance"])
+    if node.get("capacity") == "spot":
+        price = spot.get(f'{node["instance"]}/{node.get("zone", "")}')
+        if price is not None:
+            return price, "spot"
+        return (None, "none") if base is None else (base * SPOT_FACTOR, "spot-estimate")
+    return (None, "none") if base is None else (base, "on-demand")
+
+
+def compute_cost(nodes: list[dict], region: str, prices: dict[str, float], live: bool,
+                 spot: dict[str, float] | None = None) -> dict:
     """Sum the nodes' hourly rates into realtime $/hr and a 730 h monthly
-    projection, split GPU vs platform. Sets `hourly` on each node.
-    `prices` is {instance: on-demand $/hr} for `region`; `live` says whether
-    any of it came from the AWS Price List."""
+    projection, split GPU vs platform. Sets `hourly` and `priceBasis` (see
+    node_rate) on each node. `prices` is {instance: on-demand $/hr} for
+    `region`; `live` says whether any of it came from the AWS Price List;
+    `spot` is {"<instance>/<zone>": $/hr}."""
     hourly = gpu_hourly = 0.0
     unpriced = 0
     for n in nodes:
-        base = prices.get(n["instance"])
-        if base is None:
+        rate, n["priceBasis"] = node_rate(n, prices, spot or {})
+        if rate is None:
             unpriced += 1
-            n["hourly"] = 0.0
+            n["hourly"] = None          # unknown, not free
             continue
-        rate = base * (SPOT_FACTOR if n.get("capacity") == "spot" else 1.0)
         n["hourly"] = round(rate, 4)
         hourly += rate
         if n["gpu"] > 0:
             gpu_hourly += rate
+    # Unknown, not $0.00: no nodes (the list has not loaded yet; a cluster
+    # always has some), or no node priced yet (the live prices arrive a few
+    # seconds after a start). With some priced, they add up and `unpriced`
+    # counts the rest.
+    known = unpriced < len(nodes)
     return {
-        "hourly": round(hourly, 4),
-        "monthly": round(hourly * HOURS_PER_MONTH, 2),
-        "gpuHourly": round(gpu_hourly, 4),
-        "platformHourly": round(hourly - gpu_hourly, 4),
+        "hourly": round(hourly, 4) if known else None,
+        "monthly": round(hourly * HOURS_PER_MONTH, 2) if known else None,
+        "gpuHourly": round(gpu_hourly, 4) if known else None,
+        "platformHourly": round(hourly - gpu_hourly, 4) if known else None,
         "unpriced": unpriced,
         "region": region,
         "priceSource": "aws-price-list" if live else ("table" if prices else "none"),
@@ -135,13 +157,16 @@ def tok_per_dollar(tps, cost_hr):
     return round(t * 3600.0 / c)
 
 
-def model_cost(name: str, pods: list[dict], nodes_by_name: dict[str, dict]) -> float:
+def model_cost(name: str, pods: list[dict], nodes_by_name: dict[str, dict]) -> float | None:
     """$/hr of a self-hosted model: for each of its GPU pods in `inference`,
-    the node's rate times the pod's share of the node's GPUs."""
+    the node's rate times the pod's share of the node's GPUs. None when one
+    of its nodes has no price (unknown, not free)."""
     c = 0.0
     for p in pods:
-        if p.get("namespace") == "inference" and p["name"].startswith(name + "-") and p.get("gpu", 0) > 0:
+        if owned_by(name, p) and p.get("gpu", 0) > 0:
             nd = nodes_by_name.get(p.get("node"))
             if nd and nd.get("gpu"):
-                c += nd.get("hourly", 0) * p["gpu"] / nd["gpu"]
+                if nd.get("hourly") is None:
+                    return None
+                c += nd["hourly"] * p["gpu"] / nd["gpu"]
     return round(c, 2)

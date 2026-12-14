@@ -145,11 +145,13 @@ class TestRouterConfig:
         if os.environ.get("HELM_CHART_TESTS") != "1" or not shutil.which("helm"):
             pytest.skip("set HELM_CHART_TESTS=1 (needs helm and network)")
         app = _resource(rgd, "routerapp")["template"]["spec"]["source"]
-        values = app["helm"]["valuesObject"]
+        import copy
+        values = copy.deepcopy(app["helm"]["valuesObject"])      # the fixture is shared by the module
         epp = values["router"]["epp"]
         epp["pluginsCustomConfig"] = {
             epp["pluginsConfigFile"]: re.sub(r"\$\{string\(.*\)\}", "1",
                                              _render_config(_router_config(rgd), 0, 600))}
+        epp["podAnnotations"] = {"karpenter.sh/do-not-disrupt": "true"}     # what kro renders for minReplicas 0
         values["router"]["modelServers"]["matchLabels"] = {"llm-d.ai/pool": "demo"}
         vf = tmp_path / "values.yaml"
         vf.write_text(yaml.safe_dump(values))
@@ -163,6 +165,9 @@ class TestRouterConfig:
                and epp["pluginsConfigFile"] in (d.get("data") or {})]
         assert cms, "no ConfigMap carries the plugins config"
         assert "noEndpointRequestTTL: 600s" in cms[0]["data"][epp["pluginsConfigFile"]]
+        pods = [d["spec"]["template"]["metadata"].get("annotations") or {} for d in yaml.safe_load_all(r.stdout)
+                if d and d.get("kind") == "Deployment"]
+        assert any(a.get("karpenter.sh/do-not-disrupt") == "true" for a in pods), "the router pod is not protected"
 
 
 class TestScaledObject:
@@ -265,6 +270,17 @@ class TestLiteLLMSync:
         base = {"model": "openai/org/m", "api_base": "http://m-epp.inference.svc.cluster.local:80/v1"}
         assert sync._params_drifted({**base, **current}, {**base, **desired}) is drift
 
+    @pytest.mark.parametrize("current,drift", [
+        ({"aws_bedrock_runtime_endpoint": "https://bedrock-runtime.eu-west-1.amazonaws.com"}, True),
+        ({"aws_bedrock_runtime_endpoint": ""}, False),
+        ({"input_cost_per_token": 0.000001}, True),
+        ({"input_cost_per_token": 0.0}, False),
+        ({"output_cost_per_token": "0"}, False),
+    ])
+    def test_removing_an_optional_bedrock_setting_is_drift(self, sync, current, drift):  # noqa: F811
+        base = {"model": "bedrock/amazon.nova-lite-v1:0"}
+        assert sync._params_drifted({**base, **current}, base) is drift
+
 
 def _group_ingresses(path: str, group: str = "ai-platform") -> list:
     with open(path, encoding="utf-8") as fh:
@@ -316,6 +332,9 @@ class _Model:
     model_id = "Qwen/Qwen2-0.5B-Instruct"
     params = 0.5e9
     architecture = "Qwen2ForCausalLM"
+    checkpoint_quant = ""
+    checkpoint_quant_method = ""
+    checkpoint_bytes = 0
 
 
 class _Vram:
@@ -333,7 +352,7 @@ class _Best:
 def _args(**kw):
     import argparse
     base = dict(seq=2048, instance_type=None, worker_memory=None, extra_arg=None, tool_call_parser=None,
-                workload=None, tier="llm-d", min_replicas=None, users=4)
+                workload=None, tier="llm-d", min_replicas=None, users=4, quant="bf16", kv_quant="fp16")
     base.update(kw)
     return argparse.Namespace(**base)
 
@@ -356,7 +375,10 @@ class TestNewModelMinReplicas:
     def test_zero_writes_the_scale_to_zero_settings(self):
         _kind, spec = _llmd_spec(_args(min_replicas=0))
         assert spec["minReplicas"] == 0
-        assert spec["scaleToZeroAfterSeconds"] == 600 and spec["coldStartTimeoutSeconds"] == 600
+        # never under the 600 s default, and at least the model's cold start (whole minutes)
+        assert spec["scaleToZeroAfterSeconds"] >= 600 and spec["scaleToZeroAfterSeconds"] % 60 == 0
+        # sized from the model's expected cold start, within the router's limits
+        assert 600 <= spec["coldStartTimeoutSeconds"] <= 900 and spec["coldStartTimeoutSeconds"] % 30 == 0
         assert spec["maxReplicas"] >= 1
 
     def test_min_replicas_picks_the_llm_d_tier(self):
@@ -377,3 +399,28 @@ class TestNewModelMinReplicas:
         with pytest.raises(SystemExit) as e:
             cli.main(argv)
         assert e.value.code == 2
+
+
+class TestRouterStaysPut:
+    """A model at zero is woken through its router: the router holds the
+    request while the model starts. The model's pods carry
+    karpenter.sh/do-not-disrupt; the router (one EPP + Envoy pod on the CPU
+    pool) did not. E2E fresh / self-managed (2026-12-14): Karpenter was
+    consolidating the CPU pool when the wake-up chat arrived (it terminated
+    three default-pool nodes between 12:45:20 and 12:47:24, CloudTrail), the
+    router was not running, and LiteLLM answered "Connection error" after 5 s;
+    the router's metrics were missing from Prometheus at that moment while
+    LiteLLM's were there. The router of a model that scales to zero is not
+    moved by consolidation now; other routers are unchanged (no restart)."""
+
+    def _annotations(self, rgd):
+        epp = _resource(rgd, "routerapp")["template"]["spec"]["source"]["helm"]["valuesObject"]["router"]["epp"]
+        return epp.get("podAnnotations")
+
+    def test_the_router_of_a_model_that_scales_to_zero_is_not_disrupted(self, rgd):
+        assert self._annotations(rgd) == ('${schema.spec.minReplicas == 0 ? dyn({"karpenter.sh/do-not-disrupt": "true"})'
+                                          ' : dyn({})}')
+
+    def test_the_model_pods_keep_theirs(self, rgd):
+        pod = _resource(rgd, "vllmdeployment")["template"]["spec"]["template"]["metadata"]
+        assert pod["annotations"]["karpenter.sh/do-not-disrupt"] == "true"

@@ -38,4 +38,9 @@ def test_nothing_else_builds_the_name_itself():
         for n, line in enumerate(tf.read_text().splitlines(), 1):
             if "local.model_cache_bucket" in line:
                 users.append(f"{tf.name}:{n}: {line.strip()}")
-    assert len(users) == 1 and re.search(r"^capabilities\.tf:\d+: bucket\s*=\s*local\.model_cache_bucket$", users[0]), users
+    # The import blocks that adopt a bucket kept by `platformctl down` use the
+    # name too: an existing bucket is looked up by it, never created or renamed.
+    adopt = [u for u in users if re.search(r": for_each = var\.adopt_model_cache_bucket && .*toset\(\[local\.model_cache_bucket\]\)", u)]
+    rest = [u for u in users if u not in adopt]
+    assert len(adopt) == 4, adopt
+    assert len(rest) == 1 and re.search(r"^capabilities\.tf:\d+: bucket\s*=\s*local\.model_cache_bucket$", rest[0]), rest

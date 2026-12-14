@@ -43,8 +43,16 @@ following for your environment:
   described in the README (tfvars / Kubernetes secrets), never by committing them.
   `*.tfvars` (except `example*.tfvars`) and state files are git-ignored — keep it that
   way.
+- **Identity before public exposure.** Before `./platformctl edge cloudfront`,
+  replace or remove the seed users, enable MFA on the Cognito user pool or
+  federate your enterprise IdP, and review `ai-platform-admins` membership. The
+  default `*.cloudfront.net` certificate uses an AWS-managed TLS policy; use
+  `./platformctl edge domain` with your ACM certificate when you must pin a
+  stricter policy.
 - **Cost.** GPU nodes and the EKS control plane incur significant cost. Use the
-  teardown steps in the README to remove everything when finished.
+  teardown steps in the README to remove the platform infrastructure. The
+  bootstrap state bucket, the lock table and (unless you choose to delete it) the
+  S3 model cache remain and can continue to incur charges.
 - **Least privilege.** Review the IAM roles and Kubernetes RBAC the platform creates
   and scope them down for production use.
 

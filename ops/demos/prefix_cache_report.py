@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Turn one inference-perf run into Benchmark Report v0.2 files that Prism shows.
+"""Turn one inference-perf run into Benchmark Report v0.2 files and a summary.
 
 Runs inside the benchmark Job, after inference-perf (see prefix_cache_bench.py).
 inference-perf writes one BR0.2 *partial* per load stage
 (inference-perf.partial.stage_<n>.yaml) with the measured results only. This
-adds what Prism needs to label and compare the runs, and writes
-benchmark_report_v0.2_<target>_stage_<n>.yaml next to it (Prism's local scan
-picks up files with that name):
+adds what is needed to label and compare the runs, and writes
+benchmark_report_v0.2_<target>_stage_<n>.yaml next to it:
 
-  run.eid / description / keywords   one run per target, named for the chart
+  run.eid / description / keywords   one run per target, named for the comparison
   scenario.stack                     vLLM engine, model, GPU, replicas
   scenario.load.standardized         load tool, stage rate, input/output length
   results.observability              vLLM prefix-cache hit rate during the stage,
                                      read from the platform's autoscaling Prometheus
+
+For every stage it also prints one `RESULT {json}` line (stage_summary): the
+driver reads those from the Job log and builds the side-by-side table.
 
 Only the Python standard library and PyYAML (both in the inference-perf image).
 Configuration comes from environment variables set by the Job.
@@ -66,7 +68,7 @@ def prometheus_value(prom_url: str, query: str, at: str) -> float | None:
     try:
         with urllib.request.urlopen(url, timeout=20) as r:  # noqa: S310 - in-cluster Prometheus
             data = json.load(r)
-    except Exception as e:  # noqa: BLE001 - the hit rate is optional on the chart
+    except Exception as e:  # noqa: BLE001 - the hit rate is optional in the comparison
         print(f"prefix-cache hit rate unavailable: {e}", file=sys.stderr)
         return None
     result = (data.get("data") or {}).get("result") or []
@@ -82,7 +84,7 @@ def prometheus_value(prom_url: str, query: str, at: str) -> float | None:
 def overlay(doc: dict, *, stage: int, target: str, run_id: str, model: str, replicas: int, accelerator: str,
             vllm_version: str, router_version: str, rate_qps: float, input_len: int, output_len: int,
             hit_rate: float | None) -> dict:
-    """Add the run, scenario and observability fields Prism reads to a BR0.2
+    """Add the run, scenario and observability fields that label the run to a BR0.2
     partial. Results measured by inference-perf are left as they are."""
     run = doc.setdefault("run", {}) or {}
     doc["run"] = run

@@ -8,8 +8,9 @@ Terraform's namespace destroy timed out, and the cluster was left ACTIVE.
 """
 
 import os
-import re
 import subprocess
+
+from shell_helpers import function as _function
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -21,14 +22,6 @@ case "$*" in
   *"get "*) : ;;
 esac
 """
-
-
-def _function(name):
-    with open(os.path.join(ROOT, "platformctl"), encoding="utf-8") as fh:
-        text = fh.read()
-    m = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", text, flags=re.S | re.M)
-    assert m, name
-    return m.group(0)
 
 
 def test_keda_finalizers_are_cleared_in_every_namespace(tmp_path):

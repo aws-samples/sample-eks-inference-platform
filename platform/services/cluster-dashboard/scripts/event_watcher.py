@@ -25,7 +25,7 @@ import psycopg
 from kubernetes import client, config  # type: ignore[import-untyped]
 
 from pha import db as pha_db
-from pha import health, rbac, triggers, watch
+from pha import health, rbac, status, triggers, watch
 from pha import jobs as pha_jobs
 from pha import log as pha_log
 
@@ -54,6 +54,7 @@ STUCK_RESOURCE_POLL_INTERVAL = int(os.environ.get("STUCK_RESOURCE_POLL_INTERVAL"
 
 PYTHON_IMAGE = os.environ.get("PYTHON_IMAGE", "python:3.12-slim")
 KUBECTL_VERSION = os.environ.get("KUBECTL_VERSION", "v1.32.5")
+KIRO_CLI_VERSION = os.environ.get("KIRO_CLI_VERSION", pha_jobs.DEFAULT_KIRO_CLI_VERSION)
 NAMESPACE = "ai-platform"  # where the watcher runs and the Jobs are created
 
 # The agent is enabled only when the optional platform-health-agent-secrets
@@ -64,7 +65,7 @@ PHA_ENABLED = bool(os.environ.get("KIRO_API_KEY", "").strip())
 # awslabs.eks-mcp-server for kiro-cli's read-only Kubernetes tools. The exact
 # `name==version` pins stay in this file: automated dependency updates look for
 # them here.
-INVESTIGATOR_PIP_PACKAGES = "psycopg[binary]==3.3.9 awslabs.eks-mcp-server==0.2.3"
+INVESTIGATOR_PIP_PACKAGES = "psycopg[binary]==3.3.10 awslabs.eks-mcp-server==0.2.5"
 
 
 # ---------------------------------------------------------------------------
@@ -96,7 +97,8 @@ def record_trigger(conn, kind: str, namespace: str, name: str) -> None:
 def build_investigator_job(investigation_id: str, event_payload: dict) -> dict:
     return pha_jobs.investigator_job(
         investigation_id, event_payload, namespace=NAMESPACE, python_image=PYTHON_IMAGE,
-        kubectl_version=KUBECTL_VERSION, pip_packages=INVESTIGATOR_PIP_PACKAGES)
+        kubectl_version=KUBECTL_VERSION, pip_packages=INVESTIGATOR_PIP_PACKAGES,
+        kiro_cli_version=KIRO_CLI_VERSION)
 
 
 def health_check() -> None:
@@ -124,6 +126,10 @@ def main() -> int:
     # The health endpoint runs even when the agent is disabled, so the always
     # synced cluster-dashboard app stays Healthy on clusters that never opted in.
     threading.Thread(target=health.serve, args=(health_check,), daemon=True, name="health").start()
+    # The dashboard reads the agent's state from this heartbeat (on/off, and stale when it stops).
+    state, reason = ("on", "") if PHA_ENABLED else ("off", status.NO_KEY_REASON)
+    threading.Thread(target=status.heartbeat_loop, args=(agent.stop, db_connect, state, reason),
+                     daemon=True, name="heartbeat").start()
 
     if not PHA_ENABLED:
         log.warning("Platform Health Agent DISABLED — no KIRO_API_KEY present. "

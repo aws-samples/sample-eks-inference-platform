@@ -79,6 +79,12 @@ spec:
       # the node image any more (g7/g7e were; see the note further down).
       # Cost blast-radius is bounded by `limits.nvidia.com/gpu` below.
       requirements:
+        # A node launched for a multi-node model with EFA carries
+        # ai-platform/efa=present (the pod asks for it); any other node gets a
+        # random value (Karpenter's Exists). The EFA device plugin runs only
+        # where it is "present": elsewhere no EFA interface is attached.
+        - key: ai-platform/efa
+          operator: Exists
         - key: kubernetes.io/arch
           operator: In
           values: ["amd64"]

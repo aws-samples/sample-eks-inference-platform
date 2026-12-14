@@ -10,11 +10,12 @@ release record, `status --check` and `upgrade` all look for.
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 from pathlib import Path
 
 import pytest
+
+from shell_helpers import function as _function
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ("aws", "kubectl", "terraform", "make", "git", "session-manager-plugin", "python3", "curl")
@@ -49,13 +50,6 @@ def test_help_after_an_environment_name_also_runs_nothing(tmp_path: Path) -> Non
     result, calls = _run(tmp_path, "tunnel", "dev", "--help")
     assert result.returncode == 0, result.stdout + result.stderr
     assert not calls.exists()
-
-
-def _function(name: str) -> str:
-    text = (ROOT / "platformctl").read_text(encoding="utf-8")
-    match = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", text, flags=re.S | re.M)
-    assert match, name
-    return match.group(0)
 
 
 def test_up_needs_kubectl_before_it_provisions() -> None:

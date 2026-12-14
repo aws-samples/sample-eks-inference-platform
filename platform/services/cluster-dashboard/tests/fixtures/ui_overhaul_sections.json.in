@@ -1,0 +1,148 @@
+{
+  "_comment": "UI-only fixture: store sections with the overhaul contract's new fields (dashboard-overhaul-contract.md). Times are relative to _ref (epoch seconds); tests/ui_fixture.py shifts them to now. qwen3-8b serves on a g7.2xlarge Spot node, qwen3-14b loads on a 2-node group, nova-pro is Bedrock, gpt-oss-20b waits for capacity, one node is NotReady (crit).",
+  "_ref": 1765090000,
+  "nodes": [
+    {"name": "ip-10-10-1-10.us-west-2.compute.internal", "instance": "m6g.large", "pool": "__mng__", "zone": "us-west-2a", "capacity": "ON_DEMAND", "gpu": 0, "gpuProduct": "", "hourly": 0.077, "priceBasis": "on-demand", "region": "us-west-2", "created": "2025-12-07T05:00:00Z", "cpuAllocM": 1930, "cpuUsedM": 410, "memAllocMi": 6800, "memUsedMi": 2900, "vcpu": 2, "memCapMi": 7900, "ready": true, "group": null, "role": null, "capacityType": "on-demand", "gpus": []},
+    {"name": "ip-10-10-1-11.us-west-2.compute.internal", "instance": "m6g.large", "pool": "__mng__", "zone": "us-west-2b", "capacity": "ON_DEMAND", "gpu": 0, "gpuProduct": "", "hourly": 0.077, "priceBasis": "on-demand", "region": "us-west-2", "created": "2025-12-07T05:00:00Z", "cpuAllocM": 1930, "cpuUsedM": 380, "memAllocMi": 6800, "memUsedMi": 3100, "vcpu": 2, "memCapMi": 7900, "ready": true, "group": null, "role": null, "capacityType": "on-demand", "gpus": []},
+    {"name": "ip-10-10-2-20.us-west-2.compute.internal", "instance": "c5d.large", "pool": "default", "zone": "us-west-2a", "capacity": "spot", "gpu": 0, "gpuProduct": "", "hourly": 0.0322, "priceBasis": "spot", "region": "us-west-2", "created": "2025-12-07T05:10:00Z", "cpuAllocM": 1930, "cpuUsedM": 900, "memAllocMi": 3200, "memUsedMi": 2720, "vcpu": 2, "memCapMi": 3800, "ready": true, "group": null, "role": null, "capacityType": "spot", "gpus": []},
+    {"name": "ip-10-10-32-52.us-west-2.compute.internal", "instance": "g7.2xlarge", "pool": "gpu-inference", "zone": "us-west-2c", "capacity": "spot", "gpu": 1, "gpuProduct": "NVIDIA RTX PRO 4500 Blackwell", "hourly": 0.7399, "priceBasis": "spot", "region": "us-west-2", "created": "2025-12-07T06:23:20Z", "cpuAllocM": 7910, "cpuUsedM": 180, "memAllocMi": 27649, "memUsedMi": 10043, "vcpu": 8, "memCapMi": 31400, "ready": true, "group": null, "role": null, "capacityType": "spot", "gpuMemTotalMi": 32128, "gpuMemUsedMi": 28000, "gpus": [{"idx": 0, "util": 97, "memUsedMi": 28000, "memTotalMi": 32128}]},
+    {"name": "ip-10-10-10-125.us-west-2.compute.internal", "instance": "g6.8xlarge", "pool": "gpu-inference", "zone": "us-west-2a", "capacity": "on-demand", "gpu": 1, "gpuProduct": "NVIDIA L4", "hourly": 2.0144, "priceBasis": "on-demand", "region": "us-west-2", "created": "2025-12-07T06:33:50Z", "cpuAllocM": 31850, "cpuUsedM": 1400, "memAllocMi": 124000, "memUsedMi": 21500, "vcpu": 32, "memCapMi": 127000, "ready": true, "group": "qwen3-14b", "role": "leader", "capacityType": "on-demand", "gpuMemTotalMi": 22563, "gpuMemUsedMi": 19230, "gpus": [{"idx": 0, "util": 0, "memUsedMi": 19230, "memTotalMi": 22563}]},
+    {"name": "ip-10-10-11-77.us-west-2.compute.internal", "instance": "g6.8xlarge", "pool": "gpu-inference", "zone": "us-west-2a", "capacity": "on-demand", "gpu": 1, "gpuProduct": "NVIDIA L4", "hourly": 2.0144, "priceBasis": "on-demand", "region": "us-west-2", "created": "2025-12-07T06:38:20Z", "cpuAllocM": 31850, "cpuUsedM": 900, "memAllocMi": 124000, "memUsedMi": 18800, "vcpu": 32, "memCapMi": 127000, "ready": true, "group": "qwen3-14b", "role": "worker", "capacityType": "on-demand", "gpuMemTotalMi": 22563, "gpuMemUsedMi": 19428, "gpus": [{"idx": 0, "util": 0, "memUsedMi": 19428, "memTotalMi": 22563}]},
+    {"name": "ip-10-10-50-9.us-west-2.compute.internal", "instance": "g6.2xlarge", "pool": "gpu-inference", "zone": "us-west-2b", "capacity": "spot", "gpu": 1, "gpuProduct": "NVIDIA L4", "hourly": 0.4012, "priceBasis": "spot", "region": "us-west-2", "created": "2025-12-07T05:40:00Z", "cpuAllocM": 7910, "cpuUsedM": null, "memAllocMi": 29000, "memUsedMi": null, "vcpu": 8, "memCapMi": 31400, "ready": false, "group": null, "role": null, "capacityType": "spot", "gpuMemTotalMi": null, "gpuMemUsedMi": null, "gpus": []}
+  ],
+  "pods": [
+    {"name": "litellm-7d9f8c6b5-q2w3e", "namespace": "ai-platform", "node": "ip-10-10-1-10.us-west-2.compute.internal", "phase": "Running", "gpu": 0, "cpuReqM": 500, "memReqMi": 1024, "created": "2025-12-07T05:05:00Z", "startedAt": 1765081500, "restartCount": 0, "ready": true, "waiting": null, "terminated": null, "model": null},
+    {"name": "cluster-dashboard-5c6d7e8f9-a1b2c", "namespace": "ai-platform", "node": "ip-10-10-1-11.us-west-2.compute.internal", "phase": "Running", "gpu": 0, "cpuReqM": 100, "memReqMi": 256, "created": "2025-12-07T05:05:00Z", "startedAt": 1765081500, "restartCount": 0, "ready": true, "waiting": null, "terminated": null, "model": null},
+    {"name": "langfuse-web-6b7c8d9e0-z9y8x", "namespace": "ai-platform", "node": "ip-10-10-2-20.us-west-2.compute.internal", "phase": "Running", "gpu": 0, "cpuReqM": 250, "memReqMi": 1536, "created": "2025-12-07T05:12:00Z", "startedAt": 1765081900, "restartCount": 0, "ready": true, "waiting": null, "terminated": null, "model": null},
+    {"name": "qwen3-8b-vllm-6d5f7c9b8-x2k4p", "namespace": "inference", "node": "ip-10-10-32-52.us-west-2.compute.internal", "phase": "Running", "gpu": 1, "cpuReqM": 4000, "memReqMi": 16384, "created": "2025-12-07T06:23:10Z", "startedAt": 1765088725, "restartCount": 0, "ready": true, "waiting": null, "terminated": null, "model": "qwen3-8b"},
+    {"name": "qwen3-14b-mn-0", "namespace": "inference", "node": "ip-10-10-10-125.us-west-2.compute.internal", "phase": "Running", "gpu": 1, "cpuReqM": 8000, "memReqMi": 65536, "created": "2025-12-07T06:33:15Z", "startedAt": 1765089740, "restartCount": 0, "ready": false, "waiting": null, "terminated": null, "model": "qwen3-14b", "group": {"index": 0, "worker": 0}},
+    {"name": "qwen3-14b-mn-0-1", "namespace": "inference", "node": "ip-10-10-11-77.us-west-2.compute.internal", "phase": "Running", "gpu": 1, "cpuReqM": 8000, "memReqMi": 65536, "created": "2025-12-07T06:33:15Z", "startedAt": 1765089720, "restartCount": 0, "ready": true, "waiting": null, "terminated": null, "model": "qwen3-14b", "group": {"index": 0, "worker": 1}},
+    {"name": "gpt-oss-20b-vllm-7f8d9c5b4-m3n4o", "namespace": "inference", "node": "", "phase": "Pending", "gpu": 1, "cpuReqM": 4000, "memReqMi": 32768, "created": "2025-12-07T06:42:40Z", "startedAt": null, "restartCount": 0, "ready": false, "waiting": null, "terminated": null, "model": "gpt-oss-20b"}
+  ],
+  "endpoints": [
+    {"name": "qwen3-8b", "model": "Qwen/Qwen3-8B", "mode": "vllm", "replicas": 1, "availableReplicas": 1, "gpuCount": 1, "tp": 1, "pp": 1, "nodes": null, "efaPerNode": null, "created": "2025-12-07T06:23:09Z", "kroState": "ACTIVE", "ready": "True", "status": "Ready", "reconcileError": ""},
+    {"name": "qwen3-14b", "model": "Qwen/Qwen3-14B", "mode": "multi-node", "replicas": 1, "availableReplicas": 0, "gpuCount": 1, "tp": 1, "pp": 2, "nodes": 2, "efaPerNode": 1, "created": "2025-12-07T06:33:12Z", "kroState": "IN_PROGRESS", "ready": "False", "status": "Progressing", "reconcileError": ""},
+    {"name": "gpt-oss-20b", "model": "openai/gpt-oss-20b", "mode": "vllm", "replicas": 1, "availableReplicas": 0, "gpuCount": 1, "tp": 1, "pp": 1, "nodes": null, "efaPerNode": null, "created": "2025-12-07T06:42:38Z", "kroState": "IN_PROGRESS", "ready": "False", "status": "Progressing", "reconcileError": ""}
+  ],
+  "nodeAlerts": [
+    {"node": "ip-10-10-50-9.us-west-2.compute.internal", "issue": "NotReady", "sev": "crit"}
+  ],
+  "cost": {"hourly": 5.3569, "gpuHourly": 5.1699, "platformHourly": 0.187, "monthly": 3910.54, "bedrockHourly": 0.31, "priceSource": "aws-price-list", "region": "us-west-2", "unpriced": 0},
+  "models": [
+    {"name": "qwen3-8b", "model": "Qwen/Qwen3-8B", "tier": "vllm", "status": "running", "state": "serving", "gpu": "1×GPU", "replicas": 1, "availableReplicas": 1, "router": "", "costHr": 0.74, "reconcileError": "", "prefillReplicas": null, "decodeReplicas": null, "created": "2025-12-07T06:23:09Z", "rpm": 119.3, "rpmNow": 41.0, "tps": 231.9, "tpsNow": 244.0, "inTps": 54.9, "p50": 2570, "p95": 4420, "ttftP50": 59, "ttftP95": 78, "latencySource": "vllm", "errPct": 0.0, "health": "healthy", "tokPerDollar": 1128000,
+     "placement": {"instance": "g7.2xlarge", "count": 1, "gpu": "RTX PRO 4500", "gpuMemGiB": 32, "gpus": 1, "capacityType": "spot", "nodes": ["ip-10-10-32-52.us-west-2.compute.internal"]},
+     "group": null, "lastLoad": {"seconds": 424, "endedAt": 1765089010}, "deploy": null},
+    {"name": "qwen3-14b", "model": "Qwen/Qwen3-14B", "tier": "multi-node", "status": "deploying", "state": "loading", "gpu": "2 nodes × 1 GPU (TP1 × PP2)", "replicas": 1, "availableReplicas": 0, "router": "", "costHr": 4.03, "reconcileError": "", "prefillReplicas": null, "decodeReplicas": null, "created": "2025-12-07T06:33:12Z", "rpm": 0, "rpmNow": null, "tps": 0, "tpsNow": null, "inTps": 0, "p50": null, "p95": null, "ttftP50": null, "ttftP95": null, "latencySource": "vllm", "errPct": null, "health": "", "tokPerDollar": null,
+     "placement": {"instance": "g6.8xlarge", "count": 2, "gpu": "L4", "gpuMemGiB": 24, "gpus": 1, "capacityType": "on-demand", "nodes": ["ip-10-10-10-125.us-west-2.compute.internal", "ip-10-10-11-77.us-west-2.compute.internal"]},
+     "group": {"nodes": 2, "tp": 1, "pp": 2, "efa": true, "costHr": 4.03, "efaPerNode": 1, "ready": 1,
+               "members": [{"pod": "qwen3-14b-mn-0", "role": "leader", "node": "ip-10-10-10-125.us-west-2.compute.internal", "ready": false, "index": 0, "worker": 0},
+                           {"pod": "qwen3-14b-mn-0-1", "role": "worker", "node": "ip-10-10-11-77.us-west-2.compute.internal", "ready": true, "index": 0, "worker": 1}]},
+     "lastLoad": null,
+     "deploy": {"phase": "Running", "pod": "qwen3-14b-mn-0", "waiting": null, "provisioning": [], "log": [],
+                "events": [{"type": "Warning", "reason": "Unhealthy", "message": "Readiness probe failed: Get \"http://10.10.10.40:8000/health\": dial tcp 10.10.10.40:8000: connect: connection refused", "count": 14, "obj": "qwen3-14b-mn-0", "ts": "2025-12-07T06:46:20Z", "by": "kubelet", "muted": true},
+                           {"type": "Normal", "reason": "Started", "message": "Started container vllm-leader", "count": 1, "obj": "qwen3-14b-mn-0", "ts": "2025-12-07T06:42:20Z", "by": "kubelet"},
+                           {"type": "Normal", "reason": "Pulled", "message": "Successfully pulled image \"vllm/vllm-openai:v0.33.0\" in 1m20s", "count": 1, "obj": "qwen3-14b-mn-0", "ts": "2025-12-07T06:42:18Z", "by": "kubelet"}]}},
+    {"name": "gpt-oss-20b", "model": "openai/gpt-oss-20b", "tier": "vllm", "status": "deploying", "state": "waiting-for-capacity", "gpu": "1×GPU", "replicas": 1, "availableReplicas": 0, "router": "", "costHr": 0.0, "reconcileError": "", "prefillReplicas": null, "decodeReplicas": null, "created": "2025-12-07T06:42:38Z", "rpm": 0, "rpmNow": null, "tps": 0, "tpsNow": null, "inTps": 0, "p50": null, "p95": null, "ttftP50": null, "ttftP95": null, "latencySource": "vllm", "errPct": null, "health": "", "tokPerDollar": null,
+     "placement": null, "group": null, "lastLoad": null,
+     "deploy": {"phase": "Pending", "pod": "gpt-oss-20b-vllm-7f8d9c5b4-m3n4o", "waiting": null, "log": [],
+                "events": [{"type": "Warning", "reason": "FailedScheduling", "message": "0/7 nodes are available: 7 Insufficient nvidia.com/gpu", "count": 4, "obj": "gpt-oss-20b-vllm-7f8d9c5b4-m3n4o", "ts": "2025-12-07T06:44:00Z", "by": "default-scheduler"}],
+                "provisioning": [{"type": "Warning", "reason": "InsufficientCapacityError", "message": "could not launch: InsufficientInstanceCapacity for g6e.2xlarge (spot, us-west-2a)", "count": 2, "obj": "gpu-inference-q7r8s", "ts": "2025-12-07T06:43:10Z", "by": "karpenter"}]}},
+    {"name": "nova-pro", "model": "global.amazon.nova-pro-v1:0", "tier": "bedrock", "status": "running", "state": "serving", "gpu": "—", "replicas": null, "availableReplicas": null, "router": "", "costHr": 0.31, "created": null, "rpm": 12.0, "rpmNow": 9.0, "tps": 38.5, "tpsNow": 31.0, "inTps": 210.0, "p50": 1650, "p95": 3900, "ttftP50": 420, "ttftP95": 910, "latencySource": "litellm", "errPct": 0.0, "health": "healthy", "tokPerDollar": 447000,
+     "placement": null, "group": null, "lastLoad": null}
+  ],
+  "teams": [],
+  "gpu": [
+    {"node": "ip-10-10-32-52", "instance": "g7.2xlarge", "model": "qwen3-8b", "util": [97], "mem": [87]},
+    {"node": "ip-10-10-10-125", "instance": "g6.8xlarge", "model": "qwen3-14b", "util": [0], "mem": [85]},
+    {"node": "ip-10-10-11-77", "instance": "g6.8xlarge", "model": "qwen3-14b", "util": [0], "mem": [86]}
+  ],
+  "argocd": [
+    {"name": "bootstrap", "sync": "Synced", "health": "Healthy"},
+    {"name": "platform-config", "sync": "Synced", "health": "Healthy"},
+    {"name": "gpu-operator", "sync": "Synced", "health": "Healthy"},
+    {"name": "lws", "sync": "Synced", "health": "Healthy"},
+    {"name": "efa-device-plugin", "sync": "Synced", "health": "Healthy"},
+    {"name": "inference-gateway", "sync": "Synced", "health": "Healthy"},
+    {"name": "litellm", "sync": "Synced", "health": "Healthy"},
+    {"name": "open-webui", "sync": "Synced", "health": "Healthy"},
+    {"name": "langfuse", "sync": "Synced", "health": "Healthy"},
+    {"name": "langfuse-clickhouse", "sync": "Synced", "health": "Healthy"},
+    {"name": "cluster-dashboard", "sync": "Synced", "health": "Healthy"},
+    {"name": "litellm-sync", "sync": "Synced", "health": "Healthy"},
+    {"name": "models-inference", "sync": "Synced", "health": "Progressing"},
+    {"name": "teams", "sync": "Synced", "health": "Healthy"},
+    {"name": "scale-models", "sync": "Synced", "health": "Healthy"}
+  ],
+  "autoscaling": [],
+  "costExt": {
+    "byModel": [["qwen3-14b", 4.03, "multi-node"], ["qwen3-8b", 0.74, "vllm"], ["nova-pro", 0.31, "bedrock"]],
+    "byTeam": [],
+    "byUser": [],
+    "trend": [["2025-12-06", 0.0], ["2025-12-07", 0.84]],
+    "byEfficiency": [["qwen3-8b", 1128000, "vllm"], ["nova-pro", 447000, "bedrock"], ["qwen3-14b", 0, "multi-node"]]
+  },
+  "provisioning": [
+    {"type": "Warning", "reason": "InsufficientCapacityError", "message": "could not launch: InsufficientInstanceCapacity for g6e.2xlarge (spot, us-west-2a)", "count": 2, "obj": "gpu-inference-q7r8s", "ts": "2025-12-07T06:43:10Z", "by": "karpenter"}
+  ],
+  "nodePools": [
+    {"name": "default", "isGpu": false, "gpuLimit": null, "gpuStarted": 0, "nodes": 1, "capacityTypes": ["on-demand", "spot"], "excludedFamilies": [], "workload": ""},
+    {"name": "gpu-inference", "isGpu": true, "gpuLimit": 16, "gpuStarted": 4, "nodes": 4, "capacityTypes": ["on-demand", "spot"], "excludedFamilies": ["p5", "p5e", "p5en", "p6-b200"], "workload": "gpu-inference"},
+    {"name": "gpu-shared", "isGpu": true, "gpuLimit": 32, "gpuStarted": 0, "nodes": 0, "capacityTypes": ["on-demand", "spot"], "excludedFamilies": [], "workload": "gpu-shared"}
+  ],
+  "nodeClaims": [
+    {"name": "default-a1b2c", "pool": "default", "instance": "c5d.large", "zone": "us-west-2a", "capacity": "spot", "created": "2025-12-07T05:10:00Z", "node": "ip-10-10-2-20.us-west-2.compute.internal", "ready": true, "drifted": false, "deleting": false, "launched": true, "registered": true, "initialized": true, "waitingOn": "", "message": ""},
+    {"name": "gpu-inference-g7aaa", "pool": "gpu-inference", "instance": "g7.2xlarge", "zone": "us-west-2c", "capacity": "spot", "created": "2025-12-07T06:23:12Z", "node": "ip-10-10-32-52.us-west-2.compute.internal", "ready": true, "drifted": false, "deleting": false, "launched": true, "registered": true, "initialized": true, "waitingOn": "", "message": ""},
+    {"name": "gpu-inference-l4lead", "pool": "gpu-inference", "instance": "g6.8xlarge", "zone": "us-west-2a", "capacity": "on-demand", "created": "2025-12-07T06:33:40Z", "node": "ip-10-10-10-125.us-west-2.compute.internal", "ready": true, "drifted": false, "deleting": false, "launched": true, "registered": true, "initialized": true, "waitingOn": "", "message": ""},
+    {"name": "gpu-inference-l4work", "pool": "gpu-inference", "instance": "g6.8xlarge", "zone": "us-west-2a", "capacity": "on-demand", "created": "2025-12-07T06:38:10Z", "node": "ip-10-10-11-77.us-west-2.compute.internal", "ready": true, "drifted": false, "deleting": false, "launched": true, "registered": true, "initialized": true, "waitingOn": "", "message": ""},
+    {"name": "gpu-inference-n9old", "pool": "gpu-inference", "instance": "g6.2xlarge", "zone": "us-west-2b", "capacity": "spot", "created": "2025-12-07T05:40:00Z", "node": "ip-10-10-50-9.us-west-2.compute.internal", "ready": true, "drifted": false, "deleting": false, "launched": true, "registered": true, "initialized": true, "waitingOn": "", "message": ""}
+  ],
+  "approvals": {"available": true, "pending": 0},
+  "healthAgent": {"state": "off", "reason": "no Kiro key: create the platform-health-agent-secrets Secret", "pending": 0, "updatedAt": 1765089970},
+  "meta": {"cluster": "ai-platform-bench", "region": "us-west-2", "links": [
+    {"label": "Open WebUI", "url": "https://console.example/webui", "desc": "Chat with models", "icon": "💬"},
+    {"label": "LiteLLM Admin", "url": "https://console.example/litellm/ui/", "desc": "API gateway + keys + usage", "icon": "🔑"},
+    {"label": "Langfuse", "url": "https://console.example/langfuse", "desc": "Traces, evals, cost", "icon": "📊"},
+    {"label": "ArgoCD", "url": "https://argocd.example", "desc": "GitOps sync status", "icon": "🚢"}]},
+  "status": {"sources": [
+    {"name": "kubernetes", "state": "ok", "lastSuccess": 1765089998, "lastError": null, "detail": null},
+    {"name": "k8s-usage", "state": "ok", "lastSuccess": 1765089990, "lastError": null, "detail": null},
+    {"name": "litellm-api", "state": "ok", "lastSuccess": 1765089985, "lastError": null, "detail": null},
+    {"name": "litellm-metrics", "state": "ok", "lastSuccess": 1765089995, "lastError": null, "detail": null},
+    {"name": "dcgm", "state": "ok", "lastSuccess": 1765089995, "lastError": null, "detail": null},
+    {"name": "prometheus", "state": "ok", "lastSuccess": 1765089995, "lastError": null, "detail": null},
+    {"name": "pricing", "state": "ok", "lastSuccess": 1765089960, "lastError": null, "detail": null},
+    {"name": "approvals", "state": "ok", "lastSuccess": 1765089995, "lastError": null, "detail": null},
+    {"name": "diagnostics", "state": "ok", "lastSuccess": 1765089995, "lastError": null, "detail": null}],
+    "degraded": [], "notes": [], "legacy": {"litellm": true, "bedrock": true, "dcgm": true, "argocd": true, "autoscaling": true}},
+  "states": [
+    {"kind": "model-loading", "obj": "inference/qwen3-14b", "model": "qwen3-14b", "since": 1765089740, "budget": 600, "phase": "weights", "progress": 0.6, "message": "loading 4m of 10m · weights 60%"},
+    {"kind": "waiting-for-capacity", "obj": "inference/gpt-oss-20b", "model": "gpt-oss-20b", "since": 1765089760, "budget": 600, "phase": null, "progress": null, "message": "waiting for capacity · Karpenter is trying other instance types and zones"},
+    {"kind": "argo-progressing", "obj": "argocd/models-inference", "model": null, "since": 1765089740, "budget": 900, "phase": null, "progress": null, "message": "models-inference Progressing"}
+  ],
+  "attention": [
+    {"sev": "crit", "kind": "node-notready", "obj": "node/ip-10-10-50-9.us-west-2.compute.internal", "model": null, "since": 1765089280, "message": "Node ip-10-10-50-9 NotReady for 12 min", "detail": "g6.2xlarge in gpu-inference · kubelet stopped posting node status; still billed at $0.40/hr"},
+    {"sev": "warn", "kind": "node-memory", "obj": "node/ip-10-10-2-20.us-west-2.compute.internal", "model": null, "since": 1765089500, "message": "ip-10-10-2-20 is at 85% memory", "detail": "c5d.large in default · the next pod placed here may not fit"}
+  ],
+  "activity": [
+    {"ts": 1765089990, "kind": "k8s-event", "obj": "inference/qwen3-14b-mn-0", "model": "qwen3-14b", "message": "Loading safetensors checkpoint shards: 3/5"},
+    {"ts": 1765089760, "kind": "model-state", "obj": "inference/gpt-oss-20b", "model": "gpt-oss-20b", "message": "gpt-oss-20b → waiting for capacity"},
+    {"ts": 1765089750, "kind": "k8s-event", "obj": "gpu-inference-q7r8s", "model": null, "message": "InsufficientCapacityError: g6e.2xlarge (spot, us-west-2a)"},
+    {"ts": 1765089740, "kind": "model-state", "obj": "inference/qwen3-14b", "model": "qwen3-14b", "message": "qwen3-14b → loading"},
+    {"ts": 1765089280, "kind": "node", "obj": "node/ip-10-10-50-9", "model": null, "message": "ip-10-10-50-9 → NotReady"},
+    {"ts": 1765089010, "kind": "model-state", "obj": "inference/qwen3-8b", "model": "qwen3-8b", "message": "qwen3-8b loading → serving (7m04s)"},
+    {"ts": 1765088600, "kind": "node", "obj": "node/ip-10-10-32-52", "model": null, "message": "NodeClaim gpu-inference-g7aaa launched g7.2xlarge (spot, us-west-2c)"}
+  ],
+  "logs": {
+    "qwen3-14b-mn-0": {"seq": 212, "phase": "weights", "lines": [
+      "INFO 12-07 06:42:31 [__init__.py:239] Automatically detected platform cuda.",
+      "INFO 12-07 06:42:35 [api_server.py:1043] vLLM API server version 0.33.0",
+      {"text": "INFO 12-07 06:42:35 [api_server.py:1044] args: Namespace(subparser='serve', model_tag='Qwen/Qwen3-14B', config='', host=None, port=8000, uvicorn_log_level='info', disable_uvicorn_access_log=False, allow_credentials=False, allowed_origins=['*'], allowed_methods=['*'], allowed_headers=['*'], api_key=None, lora_modules=None, prompt_adapters=None, chat_template=None, chat_template_content_format='auto', response_role", "full": true},
+      "INFO 12-07 06:43:02 [ray_utils.py:345] Connected to Ray cluster. Pipeline parallel size 2.",
+      "INFO 12-07 06:43:40 [gpu_model_runner.py:1329] Starting to load model Qwen/Qwen3-14B...",
+      "INFO 12-07 06:43:41 [weight_utils.py:265] Using model weights format ['*.safetensors']",
+      "Loading safetensors checkpoint shards:  60% Completed | 3/5 [00:14<00:09,  4.71s/it]"
+    ]}
+  },
+  "windows": {"traffic": "5m", "now": "60s", "latency": "5m", "gpu": "now"},
+  "gpuSummary": {"busy": 1, "total": 4, "avgUtil": 32, "maxUtil": 97}
+}

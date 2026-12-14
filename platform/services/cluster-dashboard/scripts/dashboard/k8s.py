@@ -21,6 +21,12 @@ log = logging.getLogger("dashboard.k8s")
 WATCH_TIMEOUT = 300          # server-side watch timeout (s)
 REQUEST_TIMEOUT = 5          # connect and read timeout for plain requests (s)
 NOT_INSTALLED_RETRY = 300    # relist interval when a CRD is absent (s)
+# A LeaderWorkerSet pod's group, and its place in it (0 = the leader).
+LWS_GROUP_LABEL = "leaderworkerset.sigs.k8s.io/group-index"
+LWS_WORKER_LABEL = "leaderworkerset.sigs.k8s.io/worker-index"
+LWS_LABELS = (LWS_GROUP_LABEL, LWS_WORKER_LABEL)
+# Set by every serving RGD on the pods it creates (pha.loading).
+SERVING_LABELS = ("app.kubernetes.io/name", "ai-platform/serving-mode")
 
 
 class ApiError(Exception):
@@ -113,29 +119,54 @@ def project_node(o: dict) -> dict:
     st, spec = o.get("status", {}) or {}, o.get("spec", {}) or {}
     return {"metadata": _meta(o, "labels", "deletionTimestamp"),
             "spec": {"taints": [{"key": t.get("key")} for t in spec.get("taints") or []]},
-            "status": {"conditions": [{"type": c.get("type"), "status": c.get("status")}
+            "status": {"conditions": [{k: c[k] for k in ("type", "status", "lastTransitionTime") if k in c}
                                       for c in st.get("conditions") or []],
                        "allocatable": {k: v for k, v in (st.get("allocatable") or {}).items()
-                                       if k in ("cpu", "memory", "nvidia.com/gpu")}}}
+                                       if k in ("cpu", "memory", "nvidia.com/gpu")},
+                       "capacity": {k: v for k, v in (st.get("capacity") or {}).items()
+                                    if k in ("cpu", "memory", "nvidia.com/gpu")}}}
+
+
+def _container_status(c: dict) -> dict:
+    """What a container's status says about its load: ready, restarts, the
+    current state (waiting reason, running since, terminated reason) and the
+    last termination."""
+    state, last = c.get("state") or {}, (c.get("lastState") or {}).get("terminated")
+    kept = {}
+    if w := state.get("waiting"):
+        kept["waiting"] = {k: w[k] for k in ("reason", "message") if k in w}
+    if r := state.get("running"):
+        kept["running"] = {k: r[k] for k in ("startedAt",) if k in r}
+    if t := state.get("terminated"):
+        kept["terminated"] = {k: t[k] for k in ("reason", "exitCode") if k in t}
+    out = {"name": c.get("name"), "ready": c.get("ready", False), "restartCount": c.get("restartCount", 0),
+           "state": kept}
+    if last:
+        out["lastState"] = {"terminated": {k: last[k] for k in ("reason", "exitCode", "finishedAt") if k in last}}
+    return out
 
 
 def project_pod(o: dict, label_keys: tuple[str, ...] = ("app",)) -> dict:
-    """Pods keep only the labels in `label_keys` (used to find DCGM exporters)."""
+    """Pods keep only the labels in `label_keys` (used to find DCGM exporters),
+    a LeaderWorkerSet's group and worker index (a multi-node model's place of
+    each pod in its group), the serving labels (which model a pod belongs to),
+    and the status fields that tell a loading pod from a failed one
+    (pha.loading): conditions, start time and container states."""
     spec, st = o.get("spec", {}) or {}, o.get("status", {}) or {}
     labels = ((o.get("metadata") or {}).get("labels") or {})
-    return {"metadata": dict(_meta(o), labels={k: v for k, v in labels.items() if k in label_keys}),
+    keep = set(label_keys) | set(LWS_LABELS) | set(SERVING_LABELS)
+    return {"metadata": dict(_meta(o, "uid"), labels={k: v for k, v in labels.items() if k in keep}),
             "spec": {"nodeName": spec.get("nodeName", ""),
                      "containers": [{"name": c.get("name"),
                                      "resources": {"requests": {k: v for k, v in
                                                                 ((c.get("resources") or {}).get("requests") or {}).items()
                                                                 if k in ("cpu", "memory", "nvidia.com/gpu")}}}
                                     for c in spec.get("containers") or []]},
-            "status": {"phase": st.get("phase", ""), "podIP": st.get("podIP"),
-                       "containerStatuses": [
-                           {"name": c.get("name"), "ready": c.get("ready", False),
-                            "state": {"waiting": {k: w[k] for k in ("reason", "message") if k in w}}
-                            if (w := (c.get("state") or {}).get("waiting")) else {}}
-                           for c in st.get("containerStatuses") or []]}}
+            "status": {"phase": st.get("phase", ""), "podIP": st.get("podIP"), "startTime": st.get("startTime"),
+                       "conditions": [{k: c[k] for k in ("type", "status", "lastTransitionTime") if k in c}
+                                      for c in st.get("conditions") or []],
+                       "initContainerStatuses": [_container_status(c) for c in st.get("initContainerStatuses") or []],
+                       "containerStatuses": [_container_status(c) for c in st.get("containerStatuses") or []]}}
 
 
 def project_cr(o: dict) -> dict:
@@ -150,9 +181,15 @@ def project_karpenter(o: dict) -> dict:
 
 
 def project_argo(o: dict) -> dict:
+    """Sync and health with the times the classifier needs: when the health
+    last changed, and the last sync operation's phase, start and message."""
     st = o.get("status", {}) or {}
-    return {"metadata": _meta(o), "status": {"sync": {"status": (st.get("sync") or {}).get("status")},
-                                             "health": {"status": (st.get("health") or {}).get("status")}}}
+    health, op = st.get("health") or {}, st.get("operationState") or {}
+    return {"metadata": _meta(o), "status": {
+        "sync": {"status": (st.get("sync") or {}).get("status"), "revision": (st.get("sync") or {}).get("revision")},
+        "health": {"status": health.get("status"), "lastTransitionTime": health.get("lastTransitionTime")},
+        "operationState": {k: op.get(k) for k in ("phase", "startedAt", "finishedAt", "message")},
+        "reconciledAt": st.get("reconciledAt")}}
 
 
 def project_ingress(o: dict) -> dict:

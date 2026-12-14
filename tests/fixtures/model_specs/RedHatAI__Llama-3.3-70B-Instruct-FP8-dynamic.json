@@ -1,0 +1,30 @@
+{
+  "active_experts": 0,
+  "active_params": 0,
+  "architecture": "LlamaForCausalLM",
+  "attn": {
+    "elems_per_layer": 2048,
+    "full_layers": 80,
+    "latent": false,
+    "window": 0,
+    "window_layers": 0
+  },
+  "checkpoint_bytes": 72669954704,
+  "checkpoint_quant": "fp8",
+  "checkpoint_quant_method": "compressed-tensors",
+  "expert_params": 0,
+  "has_remote_code": false,
+  "head_dim": 128,
+  "hidden_size": 8192,
+  "is_moe": false,
+  "max_position": 131072,
+  "model_id": "RedHatAI/Llama-3.3-70B-Instruct-FP8-dynamic",
+  "num_experts": 0,
+  "num_heads": 64,
+  "num_kv_heads": 8,
+  "num_layers": 80,
+  "params": 70553706496,
+  "rope_scaled": true,
+  "vocab_size": 128256,
+  "warnings": []
+}

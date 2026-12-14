@@ -6,12 +6,11 @@ metadata:
   labels:
     app: litellm
 spec:
-  # 2 replicas: LiteLLM is the single front door for ALL inference (Open WebUI,
-  # every team API key, the Bedrock path), and it's stateless (state lives in
-  # platform-db), so a second replica removes it as a single point of failure and
-  # makes the PodDisruptionBudget below meaningful (maxUnavailable:1 on 1 replica
-  # was a no-op). Requests are idempotent proxy calls, so round-robin is fine.
-  replicas: 2
+  # No replica count: the HorizontalPodAutoscaler in litellm-scaling.yaml sets
+  # it (at least 2: LiteLLM is the single front door for all inference, and the
+  # PodDisruptionBudget below needs a second replica). State lives in
+  # platform-db and the shared rate-limit counters in Redis (same file), so
+  # round-robin across replicas is fine.
   selector:
     matchLabels:
       app: litellm
@@ -25,7 +24,7 @@ spec:
         # in the same commit as any change to the settings in config.yaml below
         # (comments do not count; tests/test_litellm_metrics_scrape.py records
         # the config each revision stands for and fails otherwise).
-        ai-platform/config-revision: "2"
+        ai-platform/config-revision: "3"
     spec:
       # ServiceAccount carries the Bedrock IRSA role when enable_bedrock=true
       # (annotation injected by Terraform). Without it, this is a plain SA with
@@ -33,13 +32,41 @@ spec:
       # unaffected. The EKS Pod Identity webhook injects AWS_REGION here when
       # the role annotation is present, which the Bedrock model config reads.
       serviceAccountName: litellm
+      # Answers stream for minutes, and a request to a model scaled to zero
+      # waits for its cold start: a pod leaving (scale-down, node replacement,
+      # roll) gets nineteen minutes to finish the requests it has. That covers
+      # the preStop sleep and GRACEFUL_SHUTDOWN_TIMEOUT below; the pod exits as
+      # soon as its last request ends.
+      terminationGracePeriodSeconds: 1140
       containers:
         - name: litellm
-          image: litellm/litellm:v1.108.10-lts
+          image: litellm/litellm:v1.108.30-lts
           args: ["--config", "/app/config.yaml"]
           ports:
             - containerPort: 4000
           env:
+            # How long LiteLLM lets open requests finish after SIGTERM, in
+            # seconds. Its default is 30: every request older than that got a
+            # plain-text "500 Internal Server Error" when its pod was stopped,
+            # whatever the grace period above. 1080 covers the longest request
+            # LiteLLM allows: a model at zero with the longest cold start
+            # (coldStartTimeoutSeconds 900 + 120 to answer, litellm-sync), and
+            # the 600 s request timeout. tests/test_litellm_scaling.py
+            - name: GRACEFUL_SHUTDOWN_TIMEOUT
+              value: "1080"
+            # Shared rate-limit counters (rpm, tpm, parallel requests) for all
+            # replicas: litellm-scaling.yaml.
+            - name: REDIS_HOST
+              value: litellm-redis
+            - name: REDIS_PORT
+              value: "6379"
+            # LiteLLM reads REDIS_PASSWORD with REDIS_HOST / REDIS_PORT
+            # (Terraform: litellm-redis-auth).
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: litellm-redis-auth
+                  key: password
             - name: LITELLM_MASTER_KEY
               valueFrom:
                 secretKeyRef:
@@ -156,24 +183,48 @@ spec:
             - name: config
               mountPath: /app/config.yaml
               subPath: config.yaml
+          # Under load a worker is busy, not dead: it answers these after more
+          # than a second (found at 128 users, 2026-12-05: with 1 s timeouts the
+          # kubelet restarted busy pods and the Service dropped them, resetting
+          # their streams). Generous timeouts; liveness restarts only a pod stuck
+          # for 90 s; start-up (database migration) has its own probe.
+          startupProbe:
+            httpGet:
+              path: /health/liveliness
+              port: 4000
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
           readinessProbe:
             httpGet:
               path: /health/liveliness
               port: 4000
-            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
           livenessProbe:
             httpGet:
               path: /health/liveliness
               port: 4000
-            initialDelaySeconds: 30
             periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 6
+          # On scale-down: leave the Service's endpoints first, then let the
+          # requests in flight finish (LiteLLM waits GRACEFUL_SHUTDOWN_TIMEOUT
+          # for them after SIGTERM).
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
           resources:
             # Request sized to observed use on LiteLLM v1.83.14: 1.0-1.35Gi per
             # replica at idle after boot + prisma migrate. With a 1Gi request the
             # kubelet evicted a replica from a 4GiB node under memory pressure
             # (found in testing on Kubernetes 1.37). The 2Gi limit is unchanged.
+            # CPU: one worker uses one core (an async Python process); the
+            # autoscaler adds pods at 70% of it (litellm-scaling.yaml).
             requests:
-              cpu: 500m
+              cpu: "1"
               memory: 1536Mi
             limits:
               cpu: "1"
@@ -200,7 +251,7 @@ data:
     # LiteLLM merges this model_list with DB-registered models (STORE_MODEL_IN_DB=True).
     #
     # No models are shipped by default — including Bedrock. Both self-hosted
-    # models AND Amazon Bedrock models are enrolled self-service and registered
+    # models AND Amazon Bedrock models are enrolled by operators and registered
     # dynamically by litellm-sync (source #2 above):
     #   - self-hosted: ./platformctl new-model <hf-id> --deploy   (VLLMEndpoint/…)
     #   - Bedrock:     ./platformctl new-model --source bedrock <model> --deploy
@@ -249,12 +300,15 @@ data:
       # break down per user without issuing per-user API keys. Inert when the
       # headers are absent (e.g. direct API calls).
       extra_spend_tag_headers: ["x-openwebui-user-id", "x-openwebui-user-email"]
-      # Defaults for every model. An llm-d model that scales to zero gets its own
-      # timeout and retry count from litellm-sync (the llm-d router holds its
-      # first request while the model starts; see platform/config/kro/llmd-endpoint.yaml).
+      # Defaults for every model. Long-thinking models (Ergo, Qwen) can spend
+      # minutes before the first token and between streamed chunks while they
+      # reason; 120 s cut those streams (aiohttp "Timeout on reading data from
+      # socket"). 600 s covers that, and a per-model timeout from litellm-sync
+      # (e.g. an llm-d model that scales to zero) still overrides it.
       num_retries: 5
-      request_timeout: 120
-      # --- Per-user budgets & rate limits (self-service governance) ---
+      request_timeout: 600
+      stream_timeout: 600
+      # --- Per-user budgets & rate limits (governance) ---
       # 1a — Open WebUI chat path. Open WebUI authenticates to LiteLLM with one
       # scoped, non-admin virtual key that all its users share (minted by the
       # litellm-openwebui-key Job in platform/services/open-webui/open-webui.yaml;
@@ -320,7 +374,7 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: seed-budget
-          image: curlimages/curl:8.23.0
+          image: curlimages/curl:8.24.0
           env:
             - name: MASTER_KEY
               valueFrom:
@@ -611,7 +665,7 @@ spec:
           # …then the aws-cli container uploads it to S3 and the emptyDir is discarded.
           containers:
             - name: upload
-              image: amazon/aws-cli:2.40.4
+              image: amazon/aws-cli:2.43.7
               command: ["sh", "-c"]
               args:
                 - |

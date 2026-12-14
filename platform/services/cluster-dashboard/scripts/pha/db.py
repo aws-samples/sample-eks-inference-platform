@@ -298,3 +298,37 @@ def delete_terminal(conn) -> int:
     with conn.cursor() as cur:
         cur.execute("DELETE FROM investigations WHERE status NOT IN ('running','remediating','awaiting_approval')")
         return cur.rowcount
+
+
+# ---------------------------------------------------------------------------
+# Agent status (heartbeat): written by the event-watcher, read by the dashboard
+# ---------------------------------------------------------------------------
+
+def write_agent_status(conn, state: str, reason: str) -> None:
+    """Upsert the single agent_status row; started_at changes only when the
+    state does."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO agent_status (id, state, reason, started_at, updated_at)
+               VALUES (1, %s, %s, now(), now())
+               ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason,
+                   started_at = CASE WHEN agent_status.state = EXCLUDED.state THEN agent_status.started_at
+                                     ELSE EXCLUDED.started_at END,
+                   updated_at = EXCLUDED.updated_at""",
+            (state, reason),
+        )
+
+
+def read_agent_status(conn) -> dict | None:
+    """{state, reason, updated_at (epoch s)}, or None when there is no row or
+    no table yet (an agent older than the heartbeat)."""
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT state, reason, updated_at FROM agent_status WHERE id = 1")
+            row = cur.fetchone()
+    except Exception as e:  # missing table before db-init ran the new DDL: unknown, not an error
+        log.debug("agent_status: %s", e)
+        return None
+    if not row:
+        return None
+    return {"state": row[0], "reason": row[1] or "", "updated_at": row[2].timestamp() if row[2] else None}

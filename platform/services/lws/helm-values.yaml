@@ -1,0 +1,15 @@
+# LeaderWorkerSet controller (chart lws, pinned in argocd/bootstrap/templates/platform.yaml).
+# It creates and recreates the pod groups of a MultiNodeEndpoint
+# (platform/config/kro/multinode-endpoint.yaml). The chart's defaults are kept:
+# one controller replica with a PodDisruptionBudget, its own webhook
+# certificate (no cert-manager), metadata protection on (a
+# ValidatingAdmissionPolicy that keeps the group labels authoritative).
+#
+# The default request (1 CPU, 1 GiB) is sized for large fleets; a platform
+# runs a handful of groups.
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 1Gi

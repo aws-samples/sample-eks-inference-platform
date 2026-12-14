@@ -14,8 +14,8 @@
 # Two ApplicationSets:
 #   workloads-models — `workloads/models/inference/` -> the `models-inference`
 #     Application -> the `inference` namespace, the one namespace models are
-#     served from. A git DIRECTORY generator pinned to that one directory, so
-#     the Application keeps the name and namespace it has always had.
+#     served from. One fixed element, so the Application keeps the name and
+#     namespace it has always had and exists whether or not a model does.
 #     CreateNamespace is deliberately OFF — Terraform creates `inference`.
 #   workloads — a list generator for team onboarding (AITeam -> ai-platform) and
 #     the llm-d scale / disaggregation models (-> inference), each under the
@@ -31,17 +31,25 @@ metadata:
 spec:
   goTemplate: true
   generators:
-    - git:
-        repoURL: {{ $wr }}
-        revision: {{ $rev }}
-        directories:
-          # One directory, not `workloads/models/*`: models are served from the
-          # `inference` namespace only, and a sibling directory must not become
-          # an Application for some other namespace.
-          - path: workloads/models/inference
+    # One directory, not `workloads/models/*`: models are served from the
+    # `inference` namespace only, and a sibling directory must not become an
+    # Application for some other namespace.
+    #
+    # A list, not a git directory generator (up to v2026.12.1): that one made
+    # the Application only while the directory was in git, and the directory
+    # held model files only. Removing the last model deleted the Application
+    # (which is what removed the model), and a model deployed while that
+    # deletion ran was created, deleted with it and created again minutes
+    # later, or not at all. workloads/models/inference/README.md keeps the
+    # directory in git: without it Argo CD reports "app path does not exist".
+    - list:
+        elements:
+          - name: models-inference
+            path: workloads/models/inference
+            namespace: inference
   template:
     metadata:
-      name: '{{`models-{{.path.basename}}`}}'
+      name: '{{`{{.name}}`}}'
       namespace: argocd
       labels:
         app.kubernetes.io/part-of: ai-platform
@@ -53,18 +61,21 @@ spec:
       source:
         repoURL: {{ $wr }}
         targetRevision: {{ $rev }}
-        path: '{{`{{.path.path}}`}}'
+        path: '{{`{{.path}}`}}'
         directory:
           recurse: true
       destination:
         name: local-cluster
-        # The directory name IS the target namespace (`inference`). Model CRs
-        # omit metadata.namespace and inherit it.
-        namespace: '{{`{{.path.basename}}`}}'
+        # Model CRs omit metadata.namespace and get this one (`inference`).
+        namespace: '{{`{{.namespace}}`}}'
       syncPolicy:
         automated:
           prune: true
           selfHeal: true
+          # A directory with no model is a valid state: without this, automated
+          # sync refuses to remove the last model ("auto-sync will wipe out all
+          # resources") when it is removed by a commit alone.
+          allowEmpty: true
         syncOptions:
           # No CreateNamespace: `inference` is created by Terraform, with the
           # service account and ConfigMap the model pods need.

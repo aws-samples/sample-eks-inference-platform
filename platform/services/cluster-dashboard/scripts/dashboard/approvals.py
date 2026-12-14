@@ -15,6 +15,24 @@ from pha import db as pha_db
 log = logging.getLogger("dashboard.approvals")
 
 UNAVAILABLE = (503, {"error": "approvals db unavailable"})
+STALE_AFTER_SEC = 300        # a heartbeat older than this: the agent is "stale"
+
+
+def health_agent(approvals: tuple | None, now: float) -> dict:
+    """The snapshot's `healthAgent` from the `approvals` source's input
+    (available, pending, heartbeat row or None): state on | off | stale |
+    unknown, the reason, fixes awaiting approval and the heartbeat time."""
+    if not approvals:
+        return {"state": "unknown", "reason": "agent database not reachable", "pending": None, "updatedAt": None}
+    _available, pending, row = (tuple(approvals) + (None,))[:3]
+    if not row or row.get("updated_at") is None:
+        return {"state": "unknown", "reason": "no heartbeat from the event-watcher yet", "pending": pending,
+                "updatedAt": None}
+    updated = row["updated_at"]
+    if now - updated > STALE_AFTER_SEC:
+        return {"state": "stale", "reason": f"no heartbeat for {int((now - updated) // 60)} min",
+                "pending": pending, "updatedAt": updated}
+    return {"state": row["state"], "reason": row.get("reason", ""), "pending": pending, "updatedAt": updated}
 
 
 class Approvals:
@@ -37,6 +55,11 @@ class Approvals:
     def pending_count(self) -> int:
         with self.connect() as conn:
             return pha_db.pending_count(conn)
+
+    def status(self) -> tuple[int, dict | None]:
+        """(fixes awaiting approval, the agent's heartbeat row or None), on one connection."""
+        with self.connect() as conn:
+            return pha_db.pending_count(conn), pha_db.read_agent_status(conn)
 
     def pending(self) -> list[dict]:
         if not self.available:

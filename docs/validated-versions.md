@@ -8,5 +8,6 @@ here passed all four runs before it was tagged. Upgrade with `./platformctl upgr
 
 | Release | Date | Kubernetes | vLLM | LiteLLM | Karpenter |
 |---|---|---|---|---|---|
+| [v2026.12.2](releases/v2026.12.2.md) | 2026-12-11 | 1.36, 1.37 | `v0.33.0` | `v1.108.30-lts` | `1.15.4` |
 | [v2026.12.1](releases/v2026.12.1.md) | 2026-12-02 | 1.36, 1.37 | `v0.33.0` | `v1.108.10-lts` | `1.15.2` |
 | [v2026.12.0](releases/v2026.12.0.md) | 2026-11-27 | 1.36, 1.37 | `v0.33.0` | `v1.108.10-lts` | `1.15.2` |

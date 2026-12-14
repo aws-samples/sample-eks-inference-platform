@@ -24,6 +24,7 @@ SCALE_MODELS_DIR = "workloads/scale-models"  # LLMDEndpoint / LLMDDisaggEndpoint
 # be removed with it.
 KIND_DIR = {
     "VLLMEndpoint": f"{MODELS_ROOT}/inference",
+    "MultiNodeEndpoint": f"{MODELS_ROOT}/inference",
     "LLMDEndpoint": SCALE_MODELS_DIR,
     "LLMDDisaggEndpoint": SCALE_MODELS_DIR,
     # Bedrock models (no GPU/infra) live alongside the vLLM models; the recursive
@@ -52,6 +53,13 @@ _HF_MODEL_ID = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9.
 # manifest that `--deploy` commits and ArgoCD applies (blocks YAML injection).
 # Anchored with \A...\Z (not $, which also matches before a trailing newline).
 _INSTANCE_TYPE = re.compile(r"\A[a-z][a-z0-9]*(-[a-z0-9]+)?\.[a-z0-9]+\Z")
+# A container image reference: [registry[:port]/]path[:tag][@sha256:digest].
+# Lowercase path components joined by single separators, as the OCI
+# distribution spec allows; nothing that could break or extend YAML.
+_IMAGE_COMPONENT = r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
+_IMAGE_REF = re.compile(
+    rf"\A{_IMAGE_COMPONENT}(?::[0-9]{{1,5}})?(?:/{_IMAGE_COMPONENT})*"
+    r"(?::[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(?:@sha256:[a-f0-9]{64})?\Z")
 
 
 def is_valid_model_name(name: str) -> bool:
@@ -67,6 +75,11 @@ def is_valid_hf_model_id(model_id: str) -> bool:
 def is_valid_instance_type(instance_type: str) -> bool:
     """True if `instance_type` is a well-formed EC2 instance type safe to embed in YAML."""
     return bool(instance_type) and len(instance_type) <= 40 and _INSTANCE_TYPE.match(instance_type) is not None
+
+
+def is_valid_image_ref(ref: str) -> bool:
+    """True if `ref` is a well-formed container image reference safe to embed in YAML."""
+    return bool(ref) and len(ref) <= 255 and _IMAGE_REF.match(ref) is not None
 
 
 def find_model_files(root: str, name: str) -> list[str]:

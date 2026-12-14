@@ -46,7 +46,7 @@ module "subnets" {
 
 module "vpc" {
   source  = "terraform-aws-modules/vpc/aws"
-  version = "6.8.0"
+  version = "6.9.0"
 
   name = local.name
   cidr = var.vpc_cidr
@@ -69,9 +69,39 @@ module "vpc" {
   enable_nat_gateway = true
 }
 
+# S3 gateway endpoint, for every cluster. S3 traffic from the private subnets
+# (the model cache, cached weights streamed into GPU memory, ECR image layers)
+# then stays on the AWS network instead of going through the NAT gateways, which
+# bill $0.045-0.05 per GB processed. A gateway endpoint itself is free. It was
+# created only for private clusters (in module.endpoints below), so on a default
+# cluster one 626 GB model load through NAT cost about $230 (2026-12-03).
+module "s3_endpoint" {
+  source  = "terraform-aws-modules/vpc/aws//modules/vpc-endpoints"
+  version = "6.9.0"
+
+  vpc_id = module.vpc.vpc_id
+  endpoints = {
+    s3 = {
+      service         = "s3"
+      service_type    = "Gateway"
+      route_table_ids = module.vpc.private_route_table_ids
+    }
+  }
+
+  tags = local.tags
+}
+
+# A private cluster created it in module.endpoints: keep that endpoint, do not
+# replace it. (No-op on a cluster that never had one.)
+moved {
+  from = module.endpoints[0].aws_vpc_endpoint.this["s3"]
+  to   = module.s3_endpoint.aws_vpc_endpoint.this["s3"]
+}
+
+# Interface endpoints, for a private-only API endpoint cluster.
 module "endpoints" {
   source  = "terraform-aws-modules/vpc/aws//modules/vpc-endpoints"
-  version = "6.8.0"
+  version = "6.9.0"
   # Tolerates a cluster_config without private_eks_cluster, with the default
   # 30.eks/30.cluster applies to the same omission: there
   # endpoint_public_access = try(!var.cluster_config.private_eks_cluster, false),
@@ -90,11 +120,6 @@ module "endpoints" {
     }
   }
   endpoints = {
-    s3 = {
-      service         = "s3"
-      service_type    = "Gateway"
-      route_table_ids = module.vpc.private_route_table_ids
-    },
     aps = {
       service             = "aps"
       private_dns_enabled = true

@@ -253,9 +253,12 @@ resource "kubernetes_config_map" "platform_config" {
 ################################################################################
 
 resource "aws_s3_bucket" "model_cache" {
-  count         = local.capabilities.gitops ? 1 : 0
-  bucket        = local.model_cache_bucket
-  force_destroy = true # cache is regeneratable; safe to destroy with the cluster
+  count  = local.capabilities.gitops ? 1 : 0
+  bucket = local.model_cache_bucket
+  # Deleted with the cluster only when the operator says so: `platformctl down`
+  # asks, and by default keeps it (it takes the bucket out of the state first).
+  # A large model's copy takes an hour to rebuild (Ergo, 626 GB).
+  force_destroy = true
 
   tags = merge(local.tags, { Purpose = "hf-model-weights-cache" })
 
@@ -269,6 +272,33 @@ resource "aws_s3_bucket" "model_cache" {
   }
 }
 
+# A bucket kept by `platformctl down` (out of the state, still in the account)
+# is adopted again by the next `platformctl up` of the same environment, which
+# sets adopt_model_cache_bucket when the bucket exists and the state lacks it.
+import {
+  for_each = var.adopt_model_cache_bucket && local.capabilities.gitops ? toset([local.model_cache_bucket]) : toset([])
+  to       = aws_s3_bucket.model_cache[0]
+  id       = each.key
+}
+
+import {
+  for_each = var.adopt_model_cache_bucket && local.capabilities.gitops ? toset([local.model_cache_bucket]) : toset([])
+  to       = aws_s3_bucket_public_access_block.model_cache[0]
+  id       = each.key
+}
+
+import {
+  for_each = var.adopt_model_cache_bucket && local.capabilities.gitops ? toset([local.model_cache_bucket]) : toset([])
+  to       = aws_s3_bucket_server_side_encryption_configuration.model_cache[0]
+  id       = each.key
+}
+
+import {
+  for_each = var.adopt_model_cache_bucket && local.capabilities.gitops ? toset([local.model_cache_bucket]) : toset([])
+  to       = aws_s3_bucket_lifecycle_configuration.model_cache[0]
+  id       = each.key
+}
+
 resource "aws_s3_bucket_public_access_block" "model_cache" {
   count                   = local.capabilities.gitops ? 1 : 0
   bucket                  = aws_s3_bucket.model_cache[0].id
@@ -276,6 +306,39 @@ resource "aws_s3_bucket_public_access_block" "model_cache" {
   block_public_policy     = true
   ignore_public_acls      = true
   restrict_public_buckets = true
+}
+
+# TLS only: every request made without TLS is refused, to the bucket and to its
+# objects. Access itself stays with the IAM roles (inference_worker,
+# model_cache_writer); this policy allows nothing, so it is not public. Every
+# client of the cache uses HTTPS already (s5cmd, the Run:ai streamer, the AWS
+# CLI, Terraform), through the S3 gateway endpoint or not.
+# `platformctl down` keeps it on a kept bucket (MODEL_CACHE_TF_ADDRS); it is
+# not imported on adoption: a bucket kept by an older release has no policy,
+# and creating it again writes the same policy over the kept one.
+resource "aws_s3_bucket_policy" "model_cache" {
+  count  = local.capabilities.gitops ? 1 : 0
+  bucket = aws_s3_bucket.model_cache[0].id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "DenyWithoutTLS"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = "s3:*"
+      Resource = [
+        aws_s3_bucket.model_cache[0].arn,
+        "${aws_s3_bucket.model_cache[0].arn}/*",
+      ]
+      Condition = {
+        Bool = { "aws:SecureTransport" = "false" }
+      }
+    }]
+  })
+
+  # S3 rejects a policy while the public access block is being written.
+  depends_on = [aws_s3_bucket_public_access_block.model_cache]
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "model_cache" {
@@ -350,6 +413,16 @@ resource "aws_iam_role_policy" "inference_worker_s3_cache" {
         Resource = "${aws_s3_bucket.model_cache[0].arn}/hf/*"
       },
       {
+        # The streaming layout (weights/<org>/<model>/ + weights/.complete/),
+        # READ only: vLLM's Run:ai Model Streamer reads a model from there into
+        # GPU memory (streamFromCache). platformctl cache-model fills it with a
+        # role of its own.
+        Sid      = "WeightsReadOnly"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject"]
+        Resource = "${aws_s3_bucket.model_cache[0].arn}/weights/*"
+      },
+      {
         # READ-only on the fine-tuned/ prefix. Nothing in this repository reads
         # or writes that prefix (the serving initContainers read hf/ only); the
         # statement is kept as it is so the role policy does not change.
@@ -359,13 +432,14 @@ resource "aws_iam_role_policy" "inference_worker_s3_cache" {
         Resource = "${aws_s3_bucket.model_cache[0].arn}/fine-tuned/*"
       },
       {
-        # ListBucket for both prefixes — s5cmd sync of "prefix/*" needs List.
+        # ListBucket for the prefixes it reads — s5cmd sync of "prefix/*" and the
+        # streamer's listing of a model directory need List.
         Sid      = "ListModelCache"
         Effect   = "Allow"
         Action   = "s3:ListBucket"
         Resource = aws_s3_bucket.model_cache[0].arn
         Condition = {
-          StringLike = { "s3:prefix" = ["hf/*", "fine-tuned/*", ""] }
+          StringLike = { "s3:prefix" = ["hf/*", "weights/*", "fine-tuned/*", ""] }
         }
       },
     ]
@@ -454,7 +528,7 @@ resource "kubernetes_secret" "argocd_cluster" {
 # templates are the platform + workloads ApplicationSets. This is the ONLY ArgoCD
 # Application rendered by Terraform; it passes the repo URL(s) down as Helm values
 # so every ApplicationSet inherits them. Forking the platform = set
-# var.gitops_repo_url in tfvars — ONE place. (Optionally point self-service
+# var.gitops_repo_url in tfvars — ONE place. (Optionally point the
 # workloads at a separate repo with var.gitops_workloads_repo_url.)
 ################################################################################
 resource "kubectl_manifest" "argocd_bootstrap" {
@@ -531,6 +605,32 @@ resource "kubernetes_secret" "litellm_secrets" {
 
   data = {
     master-key = random_password.litellm_master_key[0].result
+  }
+
+  depends_on = [kubernetes_namespace.ai_platform]
+}
+
+################################################################################
+# LiteLLM Redis — password for the shared rate-limit counters
+# (platform/services/litellm/litellm-scaling.yaml). Read by redis-server
+# (--requirepass) and by LiteLLM (REDIS_PASSWORD).
+################################################################################
+resource "random_password" "litellm_redis" {
+  count   = local.capabilities.gitops ? 1 : 0
+  length  = 32
+  special = false
+}
+
+resource "kubernetes_secret" "litellm_redis_auth" {
+  count = local.capabilities.gitops ? 1 : 0
+
+  metadata {
+    name      = "litellm-redis-auth"
+    namespace = "ai-platform"
+  }
+
+  data = {
+    password = random_password.litellm_redis[0].result
   }
 
   depends_on = [kubernetes_namespace.ai_platform]

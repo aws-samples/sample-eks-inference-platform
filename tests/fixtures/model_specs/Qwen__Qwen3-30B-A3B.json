@@ -1,0 +1,30 @@
+{
+  "active_experts": 8,
+  "active_params": 3353032704,
+  "architecture": "Qwen3MoeForCausalLM",
+  "attn": {
+    "elems_per_layer": 1024,
+    "full_layers": 48,
+    "latent": false,
+    "window": 0,
+    "window_layers": 0
+  },
+  "checkpoint_bytes": 0,
+  "checkpoint_quant": "",
+  "checkpoint_quant_method": "",
+  "expert_params": 28991029248,
+  "has_remote_code": false,
+  "head_dim": 128,
+  "hidden_size": 2048,
+  "is_moe": true,
+  "max_position": 40960,
+  "model_id": "Qwen/Qwen3-30B-A3B",
+  "num_experts": 128,
+  "num_heads": 32,
+  "num_kv_heads": 4,
+  "num_layers": 48,
+  "params": 30532122624,
+  "rope_scaled": false,
+  "vocab_size": 151936,
+  "warnings": []
+}

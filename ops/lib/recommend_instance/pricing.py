@@ -34,6 +34,49 @@ def detect_region(explicit: str | None) -> str:
     return CATALOG_PRICING_REGION
 
 
+def _offerings_cache_path(region: str) -> Path:
+    base = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
+    return base / "ai-platform" / f"offerings-{region}.json"
+
+
+def resolve_offerings(region: str, refresh: bool, verbose: bool, client=None) -> frozenset[str] | None:
+    """The catalog's instance types that `region` offers, from EC2
+    (DescribeInstanceTypeOfferings), cached like the prices. None when EC2 cannot
+    be asked (no boto3, no credentials, an error): then nothing is left out."""
+    names = [i.name for i in INSTANCES]
+    path = _offerings_cache_path(region)
+    if not refresh and path.exists():
+        try:
+            payload = json.loads(path.read_text())
+            if (time.time() - payload.get("timestamp", 0) <= PRICING_CACHE_TTL_SEC
+                    and set(names) <= set(payload.get("queried") or [])):
+                return frozenset(payload.get("offered") or [])
+        except (OSError, ValueError, TypeError):
+            pass
+    try:
+        if client is None:
+            import boto3  # type: ignore
+            client = boto3.client("ec2", region_name=region)
+        offered: set[str] = set()
+        for start in range(0, len(names), 20):      # the filter takes a bounded list of values
+            resp = client.describe_instance_type_offerings(
+                LocationType="region",
+                Filters=[{"Name": "instance-type", "Values": names[start:start + 20]}])
+            offered |= {o["InstanceType"] for o in resp.get("InstanceTypeOfferings") or []}
+    except Exception as e:  # noqa: BLE001 — unknown: nothing is left out, and the user is told
+        detail = f": {e}" if verbose else " (--verbose for why)"
+        print(f"  ! could not read which instance types {region} offers{detail}; the recommendation "
+              f"may name a type the region lacks (needs ec2:DescribeInstanceTypeOfferings).", file=sys.stderr)
+        return None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"timestamp": time.time(), "region": region,
+                                    "offered": sorted(offered), "queried": sorted(names)}))
+    except OSError:
+        pass
+    return frozenset(offered)
+
+
 def _pricing_cache_path(region: str) -> Path:
     base = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
     return base / "ai-platform" / f"pricing-{region}.json"

@@ -38,6 +38,7 @@ class Settings:
     max_remediations_per_day: int = 20
     python_image: str = "python:3.12-slim"
     kubectl_version: str = "v1.32.5"
+    kiro_cli_version: str = ""     # "" = the Job default (pha.jobs.DEFAULT_KIRO_CLI_VERSION)
 
     # Mutation auth
     oidc_issuer_url: str = ""
@@ -91,6 +92,7 @@ def load(env: dict | None = None) -> Settings:
         max_remediations_per_day=_int(e, "MAX_REMEDIATIONS_PER_DAY", 20),
         python_image=e.get("PYTHON_IMAGE", Settings.python_image),
         kubectl_version=e.get("KUBECTL_VERSION", Settings.kubectl_version),
+        kiro_cli_version=e.get("KIRO_CLI_VERSION", Settings.kiro_cli_version),
         oidc_issuer_url=e.get("OIDC_ISSUER_URL", "").rstrip("/"),
         oidc_client_id=e.get("OIDC_CLIENT_ID", ""),
         oidc_allowed_groups=groups,

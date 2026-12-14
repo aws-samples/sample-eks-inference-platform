@@ -31,6 +31,13 @@ spec:
       pipelineParallelSize: "integer | default=1"
       shared:               "boolean | default=false"
       replicas:             "integer | default=1"
+      # On an update, start the new pod before stopping the old one (true, the
+      # Kubernetes default), or stop the old one first (false: Recreate). false
+      # is for a model that holds a whole GPU node: a surge would launch, and
+      # bill, a second one for the length of a load. A rolling update without
+      # surge is not enough: its new pod is created while the old one still
+      # holds the GPUs, and Karpenter launches a node for it. new-model sets it.
+      surgeOnUpdate:        "boolean | default=true"
       # Pin the exact EC2 instance type (e.g. "g6.2xlarge"). Empty (default) =
       # let Karpenter pick cheapest-fit from the gpu-inference NodePool. Set it
       # to OVERRIDE the recommender and stop Karpenter falling back to a larger,
@@ -44,7 +51,17 @@ spec:
       workerCpu:            "string  | default=4"
       maxModelLen:          "integer | default=8192"
       minVramPerGpuGiB:     "integer | default=0"
+      # GPU types (EC2 GPU name, lower case, e.g. h200, b300) the model may run on;
+      # empty = any type that fits. new-model sets it from the model's recipe.
+      gpuNames: "[]string"
+      # Kept as it is for compatibility; it never takes effect on a cluster
+      # Terraform built, where the platform's own image (platform-config) wins.
+      # Existing models carry an earlier release's default in it. To give one
+      # model its own serving image, set `image` below.
       vllmImage:            "string  | default=vllm/vllm-openai:v0.33.0"
+      # This model's vLLM serving image, e.g. a vendor build for an architecture
+      # a vLLM release does not support yet. Empty = the platform's image.
+      image:                "string"
       # Optional tool/function calling. When set, the server starts with
       # `--enable-auto-tool-choice --tool-call-parser <name>`. The parser is
       # model-family-specific (e.g. gemma4_engine, llama4_pythonic, hermes,
@@ -55,6 +72,22 @@ spec:
       # (quantization, dtype, kv-cache, etc.). Advanced use — most models need
       # nothing here.
       extraArgs:            "[]string"
+      # Serving layout and precision, as fields rather than raw extraArgs. Each
+      # adds its vLLM flag only when set, so a model that sets none of them is
+      # served exactly as before. GPUs used = tensor x pipeline x data parallel.
+      dataParallelSize:     "integer | default=1 minimum=1"   # --data-parallel-size (engine replicas inside the pod)
+      expertParallel:       "boolean | default=false"         # --enable-expert-parallel (MoE experts spread over the GPUs)
+      quantization:         "string"                          # --quantization (e.g. fp8: vLLM quantizes an unquantized checkpoint while loading)
+      kvCacheDtype:         "string"                          # --kv-cache-dtype (e.g. fp8)
+      reasoningParser:      "string"                          # --reasoning-parser (model-family specific)
+      # Load the weights from the platform's S3 cache, streamed straight into GPU
+      # memory by vLLM's Run:ai Model Streamer, instead of downloading them to the
+      # node's disk. The model must be in the cache first: platformctl cache-model.
+      # Distributed streaming: each GPU reads its own part of the files and the
+      # GPUs share them, instead of every GPU reading the whole checkpoint (8
+      # GPUs read a 626 GB checkpoint eight times without it, ~5 TB).
+      # Ignored on a cluster without a model cache bucket.
+      streamFromCache:      "boolean | default=false"
       # Extra environment variables for the vLLM container (e.g. day-0 model
       # kernels toggles like VLLM_ENABLE_K3_LATENT_MOE_TAIL_FUSION). Delivered
       # via a per-endpoint ConfigMap + envFrom; explicit `env` entries (HF_TOKEN,
@@ -125,6 +158,18 @@ spec:
             ai-platform/serving-mode: vllm
         spec:
           replicas: ${schema.spec.replicas}
+          # The default (25% / 25%), or no surge: old pod down, then the new up.
+          # true: the Kubernetes defaults, as before. false: Recreate, new pods
+          # only once the old ones are gone. A shared model (surgeOnUpdate
+          # true) is a rolling update without surge: its old pod stops before
+          # the new one is made, which would otherwise start on the same GPU
+          # while the old one holds its memory (vLLM refuses to start then).
+          # Not Recreate: a Deployment made by v2026.12.1 carries the
+          # rollingUpdate defaults the API server wrote, which no apply can
+          # remove, so kro could not switch it (E2E upgrade, 2026-12-14).
+          # tests/test_shared_gpu_memory.py. dyn() per branch: the maps differ
+          # in type (kro type-checks a map literal; proven on kro 0.10.0).
+          strategy: '${!schema.spec.surgeOnUpdate ? dyn({"type": "Recreate"}) : (schema.spec.shared ? dyn({"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1}}) : dyn({"type": "RollingUpdate", "rollingUpdate": {"maxSurge": "25%", "maxUnavailable": "25%"}}))}'
           selector:
             matchLabels:
               app.kubernetes.io/name: ${schema.metadata.name}
@@ -156,11 +201,11 @@ spec:
                 nodeAffinity:
                   requiredDuringSchedulingIgnoredDuringExecution:
                     nodeSelectorTerms:
-                      - matchExpressions:
-                          - key: karpenter.k8s.aws/instance-gpu-memory
-                            operator: Gt
-                            values:
-                              - "${string(schema.spec.minVramPerGpuGiB > 0 ? ((schema.spec.minVramPerGpuGiB - 1) * 1024) - 1 : 0)}"
+                      # The per-GPU memory floor, and the GPU types the model's recipe documents
+                      # (spec.gpuNames, Karpenter's instance-gpu-name, e.g. h200): when set,
+                      # Karpenter chooses among those types only. Built in CEL so a model
+                      # without gpuNames renders exactly the one expression it had.
+                      - matchExpressions: '${[{"key": "karpenter.k8s.aws/instance-gpu-memory", "operator": "Gt", "values": [string(schema.spec.minVramPerGpuGiB > 0 ? ((schema.spec.minVramPerGpuGiB - 1) * 1024) - 1 : 0)]}] + (size(schema.spec.?gpuNames.orValue([])) > 0 ? [{"key": "karpenter.k8s.aws/instance-gpu-name", "operator": "In", "values": schema.spec.?gpuNames.orValue([])}] : [])}'
               initContainers:
                 - name: hf-cache-download
                   image: peakcom/s5cmd:v2.3.0
@@ -194,21 +239,32 @@ spec:
                       mountPath: /hf-cache
               containers:
                 - name: vllm
-                  image: ${platformConfig.data.?vllmImage.orValue(schema.spec.vllmImage)}
+                  image: '${schema.spec.?image.orValue("") != "" ? schema.spec.?image.orValue("") : platformConfig.data.?vllmImage.orValue(schema.spec.vllmImage)}'
                   command: ["vllm", "serve"]
                   # Base flags, then (optionally) tool calling and any extra
                   # flags. Built as a single CEL list so the optional parts
                   # append cleanly — an empty toolCallParser / extraArgs adds
                   # nothing, so existing endpoints are unaffected.
+                  # GPU memory: a shared model (time-sliced, 4 pods per GPU on
+                  # the gpu-shared pool) asks for one share, 0.22; time-slicing
+                  # does not divide memory, and a second model asking for 0.9
+                  # never started. new-model marks a model shared only when it
+                  # fits one share. tests/test_shared_gpu_memory.py
                   args: >-
-                    ${[schema.spec.model,
+                    ${[(schema.spec.streamFromCache && platformConfig.data.?modelCacheBucket.orValue("") != "" ? "s3://" + platformConfig.data.?modelCacheBucket.orValue("") + "/weights/" + schema.spec.model : schema.spec.model),
                        "--served-model-name", schema.spec.model,
                        "--tensor-parallel-size", string(schema.spec.tensorParallelSize > 0 ? schema.spec.tensorParallelSize : schema.spec.gpuCount),
                        "--pipeline-parallel-size", string(schema.spec.pipelineParallelSize),
                        "--max-model-len", string(schema.spec.maxModelLen),
-                       "--gpu-memory-utilization", "0.9",
+                       "--gpu-memory-utilization", (schema.spec.shared ? "0.22" : "0.9"),
                        "--port", "8000"]
                     + (schema.spec.?toolCallParser.orValue("") != "" ? ["--enable-auto-tool-choice", "--tool-call-parser", schema.spec.?toolCallParser.orValue("")] : [])
+                    + (schema.spec.dataParallelSize > 1 ? ["--data-parallel-size", string(schema.spec.dataParallelSize)] : [])
+                    + (schema.spec.expertParallel ? ["--enable-expert-parallel"] : [])
+                    + (schema.spec.?quantization.orValue("") != "" ? ["--quantization", schema.spec.?quantization.orValue("")] : [])
+                    + (schema.spec.?kvCacheDtype.orValue("") != "" ? ["--kv-cache-dtype", schema.spec.?kvCacheDtype.orValue("")] : [])
+                    + (schema.spec.?reasoningParser.orValue("") != "" ? ["--reasoning-parser", schema.spec.?reasoningParser.orValue("")] : [])
+                    + (schema.spec.streamFromCache && platformConfig.data.?modelCacheBucket.orValue("") != "" ? ["--load-format", "runai_streamer"] + (schema.spec.gpuCount > 1 ? ["--model-loader-extra-config", '{"distributed":true}'] : []) : [])
                     + schema.spec.?extraArgs.orValue([])}
                   env:
                     - name: HF_TOKEN

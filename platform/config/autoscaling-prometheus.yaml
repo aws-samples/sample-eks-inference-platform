@@ -200,7 +200,7 @@ spec:
       serviceAccountName: autoscaling-prometheus
       containers:
         - name: prometheus
-          image: prom/prometheus:v3.16.0
+          image: prom/prometheus:v3.17.0
           args:
             - --config.file=/etc/prometheus/prometheus.yml
             - --storage.tsdb.path=/prometheus

@@ -1,10 +1,10 @@
-# Self-Service Inference Platform on Amazon EKS
+# Inference Platform on Amazon EKS
 
 **Run every AI model your teams need - one API, your AWS account!**
   
-This sample solution provides a self-service platform that lets teams use large language models the way they ship code: commit a few lines of YAML, git push, and the platform handles the rest - GPUs, serving, scaling, routing, and monitoring. Enroll frontier **models from Amazon Bedrock** with a single command - no GPUs to manage - or **deploy any open-source model**, provisioned and served automatically.
+This sample solution provides a platform that serves large language models the way you ship code: the platform's operators commit a few lines of YAML, git push, and the platform handles the rest - GPUs, serving, scaling, routing, and monitoring. Your teams then use every model through one API, each with its own key, budget and limits. Enroll frontier **models from Amazon Bedrock** with a single command - no GPUs to manage - or **deploy any open-source model**, provisioned and served automatically.
   
-And it all runs in your AWS account and desired AWS region - including the AWS European Sovereign Cloud - so your data and models stay where you control them.
+And it all runs in your AWS account and desired AWS region - including the AWS European Sovereign Cloud - so your platform infrastructure and self-hosted models stay where you control them. Amazon Bedrock requests follow the selected model's invocation profile, which can be cross-region (see step 5).
   
 Key Features:
   
@@ -20,6 +20,8 @@ templates, so you get production-grade serving from a short spec instead of deep
 
 **Stack:** Amazon EKS (ArgoCD · KRO) · AWS ALB · Karpenter · vLLM · LiteLLM · Open WebUI · Langfuse - with an optional **llm-d + Gateway API Inference Extension** scale tier.
 
+New to the platform? Read [Ship AI Models Like You Ship Code: a Self-service Inference Platform on Amazon EKS](https://builder.aws.com/content/2rkzxANLmLWqyDvuf2cLxHJAQB2/ship-ai-models-like-you-ship-code-a-self-service-inference-platform-on-amazon-eks) for a guided introduction to the architecture and the GitOps workflow.
+
 ## Architecture
 
 Baseline EKS Cluster via terraform as per [Automated Provisioning of Application-Ready Amazon EKS Clusters](https://github.com/aws-solutions-library-samples/guidance-for-automated-provisioning-of-application-ready-amazon-eks-clusters) solution.
@@ -32,18 +34,19 @@ git push → ArgoCD syncs → KRO expands your YAML into K8s + AWS resources
          → LiteLLM registers it → available via API, Open WebUI, and Langfuse
 ```
 
-The custom resources **are** the self-service interface:
+The custom resources **are** the platform's interface. Operators commit them to the workloads repository (write access to it is operator access); teams use the models they are given through LiteLLM with their API key:
 
 | Resource | What it does |
 |---|---|
 | **`VLLMEndpoint`** | Serve a model on vLLM - the simple default: one model, one pod, one instance (any Hugging Face model ID) |
 | **`LLMDEndpoint`** | Serve a model on the llm-d scale tier - KV-cache/load/prefix-aware routing across replicas (the `inference-gateway` substrate ships on every cluster; no toggle) |
 | **`LLMDDisaggEndpoint`** | Serve on the llm-d scale + performance tier - independently autoscaled prefill/decode pools (same llm-d substrate; no toggle) |
+| **`MultiNodeEndpoint`** | Serve one model across 2-8 identical GPU nodes - tensor parallel inside a node, pipeline parallel across nodes over EFA (`new-model` weighs these groups next to single nodes and picks one when it serves best, or `--nodes N`) |
 | **`BedrockModel`** | Enroll a managed Amazon Bedrock model - no GPUs, no serving pod (`platformctl new-model --source bedrock`); litellm-sync registers it on the same `/v1` API |
 | **`AITeam`** | Onboard a team: namespace, RBAC, budget, rate limits, scoped API key |
 
 Bedrock models need no GPUs and no serving pod - enroll one with
-`./platformctl new-model --source bedrock <model>` and the platform commits a
+`./platformctl new-model --source bedrock <model> --deploy` and the platform commits a
 `BedrockModel` CR; litellm-sync registers it on the `/v1` API in seconds.
 Nothing ships by default, so the committed config never pins a model id that
 would be wrong in another region or partition - the CLI resolves the
@@ -60,18 +63,20 @@ tracing apply uniformly - including the optional **llm-d** scale tier
 
 ### Custom Dashboard
 
-![Cluster dashboard, Infrastructure view - GPU nodes with their slots and the models on them, platform nodes, node pools](docs/img/cluster-dashboard.png)
+![Cluster dashboard, Infrastructure view - what needs attention, GPU nodes with their GPU, CPU and memory use and the model on each (a multi-node model's nodes grouped), platform nodes](docs/img/cluster-dashboard.png)
 
 A live console with six views (Overview, Models, Teams, Cost, Infrastructure, Health).
 It updates as the cluster changes and shows the state of each data source it reads, so
-a missing number is never mistaken for a zero.
+a missing number is never mistaken for a zero. It tells alerts (something a person
+should look at) from states in progress (a model loading, a node joining, Karpenter
+waiting for capacity), and shows whether the Health Agent is on.
 
 ## Prerequisites
 
 **Tools** (on the machine you run `./platformctl` from):
 - **AWS CLI v2** with credentials configured (`aws sts get-caller-identity` must work), 
 - [AWS Session Manager plugin for the AWS CLI](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) (for `./platformctl tunnel`)
-- **Terraform**, **kubectl**, **make**, **jq**, **git**, **curl**, and **python3** with **boto3**
+- **Terraform** (>= 1.7.0), **kubectl**, **make**, **jq**, **git**, **curl**, and **python3** with **boto3**
 
 **AWS permissions**: the identity that runs `./platformctl` creates the VPC, the
 EKS cluster, IAM roles, security groups, a Cognito user pool, S3 buckets and KMS
@@ -80,7 +85,7 @@ It also needs cluster-admin access to the new cluster, which `up` grants to the
 identity that created it.
 
 **AWS account setup**:
-- (Optional) If using **Amazon Bedrock models**: enable the desired model(s) in the AWS console (one-time model-access toggle). You enroll them after the cluster is up with `./platformctl new-model --source bedrock` (nothing is pinned in git) - see the Quick start.
+- (Optional) If using **Amazon Bedrock models**: enable the desired model(s) in the AWS console (one-time model-access toggle). You enroll them after the cluster is up with `./platformctl new-model --source bedrock <model> --deploy` (nothing is pinned in git) - see the Quick start.
 - (Optional) For any **self deployed model**, sufficient **service quota** for the GPU instance types you plan to self-host on (not needed for the Bedrock-only path)
 - (Optional) If using EKS Managed Capabilities (`eks_capabilities = true`):
   An **IAM Identity Center** instance for managed ArgoCD - its ARN and the SSO user who should get
@@ -110,7 +115,7 @@ identity that created it.
 > GPU nodes and the cluster incur significant cost; use [Cleanup](#cleanup) to
 > remove the environment when finished. See [SECURITY.md](SECURITY.md).
 
-0. Create a **GitHub fork of this repo** that ArgoCD can read later - its URL goes in `gitops_repo_url`. Next, clone the forked repo to your local machine
+0. Create a **writable GitOps repository** that ArgoCD can read later and that `new-model --deploy` can push to - normally a **GitHub fork of this repo**. Its URL goes in `gitops_repo_url`. Next, clone that repository to your local machine
 ```bash
 git clone https://github.com/YOUR-ORG/REPLACE-WITH-YOUR-REPO.git
 cd REPLACE-WITH-YOUR-REPO      # every command below runs from the repository root
@@ -125,11 +130,12 @@ cp terraform/00.global/vars/example.tfvars terraform/00.global/vars/dev.tfvars
 
 2. No models ship by default. You enroll them after the cluster is up - Amazon Bedrock in one command (step 5) or a self-hosted model (step 6). Nothing model-specific is pinned in git, so the committed config is correct in any region and partition (including the ESC partition).
 
-3. Provision everything (VPC → EKS + capabilities → Karpenter → secrets).
+3. Install the platform. After the one-time fork and configuration above, this is the one command that creates a new EKS cluster and all the platform resources around it (VPC, EKS capabilities, Karpenter, secrets):
 ```bash
 #    platformctl reads `region` from dev.tfvars and pins AWS_REGION for you.
 ./platformctl up dev
 ```
+Replace `dev` with your environment name if you used a different tfvars file. The command creates real, billable infrastructure and, when it finishes, points `kubectl` at the new cluster. It does not deploy a model; continue with steps 4-6 to verify the platform and enroll one.
 
 > **Working from a new IP or location?** The EKS API is public but locked to an
 > allowlist (`cluster_endpoint_public_access_cidrs`), and `kubectl`, `platformctl
@@ -142,7 +148,7 @@ cp terraform/00.global/vars/example.tfvars terraform/00.global/vars/dev.tfvars
 ```bash
 ./platformctl tunnel        # forward the UIs (WebUI / LiteLLM / Langfuse / Dashboard / ArgoCD); it stays in the foreground
 # in a second terminal:
-./platformctl status --check  # verify the platform is healthy + Langfuse tracing works (no models answer yet - you enroll them next)
+./platformctl status --check  # verify the platform is healthy + Langfuse's health endpoint
 ```
 
 5. Enroll an Amazon Bedrock model - no GPUs, live in seconds.
@@ -154,40 +160,65 @@ cp terraform/00.global/vars/example.tfvars terraform/00.global/vars/dev.tfvars
 # commits a BedrockModel CR, and litellm-sync registers it on the /v1 API.
 ./platformctl new-model --source bedrock nova-lite --deploy   # add -y to skip the confirm prompt
 ```
-Drop `--deploy` to preview the `BedrockModel` CR without pushing. Requires Bedrock
+Drop `--deploy` (and add `--show-manifest`) to preview the `BedrockModel` CR without pushing. Requires Bedrock
 model access enabled in-account (a one-time console toggle). For a partition the
 AWS Price List API doesn't cover (e.g. ESC), pass `--input-cost`/`--output-cost`
 to record accurate per-token pricing. Remove it later with
 `./platformctl new-model --undeploy nova-lite`.
+
+**Data residency.** A regional Bedrock endpoint does not by itself mean that
+inference stays in that region: when a cross-region or global inference profile
+is available, `new-model` prefers it (the chosen invocation id is shown by
+`--list-available-models` and in the preview). If processing must stay in one
+region, verify the invocation id and the model's inference-profile support
+before enrolling it.
 
 6. Deploy a self-hosted model with one command. 
 ```bash
 # `new-model` right-sizes it and ships it end to end:
 #      - reads the model's config from Hugging Face and computes its VRAM +
 #        tensor-parallelism needs;
-#      - picks a cost-ranked GPU instance type allowed by your Karpenter NodePools;
-#      - scaffolds the matching endpoint CRD - VLLMEndpoint, or an LLMDEndpoint /
-#        LLMDDisaggEndpoint for the llm-d scale tier (--tier, else auto-selected);
+#      - weighs every way to serve it in the region (one node of each GPU
+#        instance type your Karpenter NodePools allow, and groups of nodes):
+#        a recipe with its own vLLM image puts the GPUs it was published for
+#        first, else the cheapest at a usable speed wins; it lists the
+#        alternatives (cheapest, fastest, groups) and says when the account's
+#        EC2 vCPU quota cannot launch the pick (with the increase request);
+#      - scaffolds the matching endpoint CRD - VLLMEndpoint by default, or
+#        LLMDEndpoint for autoscaling / scale to zero (--tier llm-d), or
+#        LLMDDisaggEndpoint for a recipe-backed prefill/decode split
+#        (--tier llm-d-disagg), or a MultiNodeEndpoint for a group of nodes;
+#      - applies the model's recipe from recipes.vllm.ai (image, parsers, layout
+#        and flags per GPU type), stops if the platform's vLLM cannot load the
+#        model, and streams a model in the S3 cache (./platformctl cache-model).
+#        For llm-d-disagg it uses the recipe's pd_cluster rendering, which can
+#        give prefill and decode different layouts, flags and environment;
 #      - with --deploy: writes it to workloads/models/inference/<name>.yaml
 #        (llm-d tiers: workloads/scale-models/<name>.yaml), then git commits +
-#        pushes and nudges ArgoCD to sync.
+#        pushes and nudges ArgoCD to sync, then follows the rollout (ArgoCD,
+#        the GPU node, the image, the weights) until the model answers a test
+#        request, or says why it is stuck and what to do (--no-wait skips it).
 #    ArgoCD applies it -> Karpenter provisions a GPU node -> vLLM loads the model
 #    -> LiteLLM registers it on the /v1 API.
-./platformctl new-model Qwen/Qwen2.5-3B-Instruct --deploy   # add -y to skip the confirm prompt
-kubectl get vllmendpoints -n inference -w                   # watch it come up (GPU cold start ~ a few min)
+./platformctl new-model Qwen/Qwen2.5-1.5B-Instruct --deploy   # add -y to skip the confirm prompt
+./platformctl new-model --status qwen2-5-1-5b-instruct      # follow it again later, e.g. after Ctrl-C
 ```
 
-Drop `--deploy` to just print the recommendation and the ready-to-commit YAML for review (nothing is pushed). 
+Drop `--deploy` to just print the recommendation (nothing is pushed); add `--show-manifest` to print the ready-to-commit YAML too. With `--deploy`, the manifest is always shown before you confirm.
+
+The example model is Apache-2.0. Model weights are not covered by this
+repository's MIT-0 license; check the model card and license of every model you
+deploy, including commercial-use and redistribution terms.
 
 Size for your traffic with `--seq`, `--users`, or `--workload`, force a serving tier with `--tier`, or point at a private/gated model
 with `--hf-token`. See `./platformctl new-model --help` for all flags. 
 
 Example with advanced flags
 ```bash
-./platformctl new-model Qwen/Qwen3.8-27B-FP8 --tp 8 --seq 32768 --quant fp8 \
+./platformctl new-model Qwen/Qwen3.8-27B-FP8 --tp 8 --seq 32768 --kv-quant fp8 \
   --instance-type g6.48xlarge --worker-memory 120Gi \
   --tool-call-parser qwen3_xml \
-  --extra-arg '["--reasoning-parser","qwen3","--kv-cache-dtype","fp8","--enable-prefix-caching"]' \
+  --extra-arg '["--reasoning-parser","qwen3","--enable-prefix-caching"]' \
   --deploy \
   --hf-token <your-hf-token>
 ```
@@ -205,9 +236,10 @@ Example with advanced flags
 > ⚠️ **GPU nodes can be Spot.** The GPU NodePools allow Spot and On-Demand capacity,
 > and Karpenter takes Spot when it is available. Spot is cheaper, and AWS can reclaim
 > it at two minutes' notice; the model then restarts on a new node. For On-Demand
-> only, remove `"spot"` from `gpu_capacity_types` in
-> `terraform/30.eks/30.cluster/karpenter.tf` and from the capacity types in
-> `terraform/30.eks/30.cluster/karpenter/gpu-*.yaml`, then apply.
+> only, remove `"spot"` from the `gpu_capacity_types` list in
+> `terraform/30.eks/30.cluster/karpenter.tf`, then apply. Do not edit the
+> `gpu-*.yaml` files: they contain the `${gpu_capacity_types}` placeholder that
+> Terraform renders from that list.
 
 > ℹ️ **g7 GPU nodes need Kubernetes 1.37.** g7 instances (NVIDIA RTX PRO 4500
 > Blackwell) need NVIDIA driver 595, which the Bottlerocket NVIDIA AMIs include
@@ -215,7 +247,39 @@ Example with advanced flags
 > and `new-model` does not offer it; it becomes available after the cluster moves
 > to 1.37. g7e is available on both versions.
 
-7. Removing a model
+7. Call the model and give a team a key
+
+Create a team allowed to call the model (drop `--deploy` to preview the
+`AITeam` manifest):
+
+```bash
+./platformctl onboard-team my-team --models qwen2-5-1-5b-instruct --deploy
+```
+
+Once Argo CD has applied it, read the team's API key and call the model through
+the LiteLLM tunnel (`./platformctl tunnel`, local port 4000):
+
+```bash
+export API_KEY=$(kubectl -n team-my-team get secret my-team-api-key \
+  -o jsonpath='{.data.api-key}' | base64 -d)
+curl http://127.0.0.1:4000/v1/chat/completions \
+  -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"qwen2-5-1-5b-instruct","messages":[{"role":"user","content":"Hello!"}]}'
+```
+
+From a pod in the cluster, use
+`http://litellm.ai-platform.svc.cluster.local:4000/v1` instead. The team's
+`welcome` ConfigMap repeats these commands:
+
+```bash
+kubectl -n team-my-team get configmap welcome -o jsonpath='{.data.README\.md}'
+```
+
+For callers outside the cluster, the default internal ALB is not reachable.
+Use `./platformctl edge cloudfront` (or your own domain) and call that HTTPS
+URL with the same key.
+
+8. Removing a model
 
 ```bash
 ./platformctl new-model --undeploy <name>   # add -y to skip the confirm prompt
@@ -247,7 +311,7 @@ kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.pas
 
 ## AWS European Sovereign Cloud
 
-Check `example-esc.tfvars` for a working deployment config!
+Check [terraform/00.global/vars/example-esc.tfvars](terraform/00.global/vars/example-esc.tfvars) for a working deployment config!
 
 Known Issues
 
@@ -271,11 +335,21 @@ prefix, and queue-depth signals, and supports prefill/decode disaggregation.
 KEDA adds replicas as requests pile up and removes them when load drops.
 [docs/demos/prefix-cache-routing.md](docs/demos/prefix-cache-routing.md) shows the
 effect: the same GPUs and traffic through the llm-d router and through plain round
-robin, measured with inference-perf and compared in llm-d's Prism.
+robin, measured with inference-perf and compared side by side in a results table.
 
-**Scale to zero (llm-d).** Deploy with `./platformctl new-model <model> --min-replicas 0 --deploy`
+**Serving tiers.** `new-model` defaults to a **VLLMEndpoint** (a fixed replica
+count when `--users` sizes a fleet); that is what leaving `--tier` out means
+(`--tier auto` says the same and is not a tier of its own). To autoscale, or to scale to zero, use
+`--tier llm-d` (the preview prints the command). Disaggregated prefill/decode
+serving is `--tier llm-d-disagg` and requires the model's `pd_cluster` recipe on
+recipes.vllm.ai; without one, new-model refuses that tier instead of applying
+the aggregated recipe to both pools.
+
+**Scale to zero (llm-d).** Deploy with
+`./platformctl new-model <model> --tier llm-d --min-replicas 0 --deploy`
 and the model stops after 10 minutes without requests; Karpenter then removes its
-GPU node, so an idle model costs nothing. The next request waits in the llm-d router
+GPU node, so an idle model costs no GPU-hour (the platform's CPU nodes and storage
+keep running). The next request waits in the llm-d router
 while a GPU node and the model start (a few minutes; up to 10 by default), then is
 answered as usual. Tune it per model with `scaleToZeroAfterSeconds` and
 `coldStartTimeoutSeconds`. Models default to `minReplicas: 1` (always warm). Two
@@ -287,18 +361,21 @@ request is cut after 30 s (retry once the model is up). Demo and details:
 **Cold starts.** A new GPU node pulls the vLLM serving image (about 10 GB) when it
 starts, then loads the model's weights; from a new node to the first answer takes a
 few minutes, longer for large models. Two optional layers shorten it: setting
-`docker_hub_username` turns on the ECR pull-through cache (the image is pulled
-through your ECR, with SOCI lazy-loading), and the S3 model-weight cache - a model's
-HuggingFace weights under `s3://<cluster>-<account-id>-model-cache/hf/<org>/<model>/`
-are synced to the node's disk by the serving initContainer, so vLLM does not pull
-them from HuggingFace. Actual savings vary by model and instance.
+`TF_VAR_docker_hub_username` and `TF_VAR_docker_hub_access_token` turns on the ECR
+pull-through cache (the image is pulled through your ECR, with SOCI lazy-loading),
+and the S3 model-weight cache. `./platformctl cache-model <model>` copies the
+weights once to `s3://<cluster>-<account-id>-model-cache/weights/<org>/<model>/`;
+a model with `streamFromCache: true` then streams them into GPU memory instead of
+being downloaded by every node. Older manifests use the legacy `hf/` prefix and
+the init-container download path. Actual savings vary by model and instance.
 
 **Platform Health Agent.** The cluster dashboard can watch for failures, investigate
 them with an LLM, and propose a one-click fix - idle until you provide a Kiro key.
 See **[its guide](platform/services/cluster-dashboard/PLATFORM-HEALTH-AGENT.md)**.
 
-**Cost control.** Karpenter right-sizes and consolidates GPU nodes to match demand
-and reclaims them when workloads are removed; `shared: true` time-slices one
+**Cost control.** Karpenter right-sizes GPU nodes for the pending model and
+removes them when they are empty (it does not consolidate an underutilized but
+non-empty GPU node); `shared: true` time-slices one
 physical GPU across up to 4 small models. The cluster dashboard's **Cost** view adds
 a **tokens-per-dollar** efficiency leaderboard per model - combining live LiteLLM
 throughput with the GPU/Bedrock cost basis the dashboard already tracks - so the
@@ -411,6 +488,18 @@ been actively running models, expect **30–45 min**. The script does **not** to
 the bootstrap state (S3 `tfstate-<account>` + DynamoDB `tfstate-lock`), so a
 subsequent `./platformctl up <env>` still works.
 
+**The S3 model cache is kept by default.** `down` asks whether to delete it too
+(`s3://<cluster>-<account>-model-cache`, the weights `cache-model` copied; a large
+model takes an hour to copy again). Kept, the next `./platformctl up <env>` uses it
+again. Without a terminal it is kept; `PLATFORM_DELETE_MODEL_CACHE=1` (or `=0`)
+decides without asking. Delete a kept cache later with
+`aws s3 rb s3://<bucket> --force`. Undeploying a model never touches the cache.
+
+`./platformctl down <env> --purge` also removes the environment definition
+(tfvars and the per-stage Terraform workspaces). It still leaves the bootstrap
+state and, unless you chose to delete it, the model cache. The state bucket,
+lock table and kept cache can continue to incur charges until you remove them.
+
 ### If `down` stops
 
 * **`Error acquiring the state lock`** - a previous `terraform` run was
@@ -421,7 +510,8 @@ subsequent `./platformctl up <env>` still works.
   is waiting for the VPC CNI controller, which has already been destroyed.
   Strip the finalizers manually:
   `kubectl get networkpolicies -n ai-platform -o name | xargs -I {} kubectl patch -n ai-platform {} --type=merge -p '{"metadata":{"finalizers":[]}}'`
-* **`ECR Repository ... not empty`** - empty it with `aws ecr batch-delete-image`, then re-run.
+* **`ECR Repository ... not empty`** - empty it with
+  `aws ecr delete-repository --repository-name <repo> --region <region> --force`, then re-run.
 * **Subnet stuck destroying for 15+ min** - almost always an orphan
   Karpenter EC2 instance still pinning the subnet; terminate it, then re-run.
 
@@ -429,9 +519,12 @@ When in doubt, the final state should match this:
 
 ```bash
 # <cluster-name> is <resources_prefix>-<env>, for example ai-platform-dev.
-# Each should return nothing for the environment you destroyed:
-aws eks describe-cluster --name <cluster-name> --query cluster.status     # expect: ResourceNotFoundException
-aws ec2 describe-vpcs --filters "Name=tag:Name,Values=<cluster-name>" --query 'Vpcs[].VpcId'
+# <region> is the env's region. These are examples of what to check, not proof
+# that nothing billable remains.
+aws eks describe-cluster --name <cluster-name> --region <region> \
+  --query cluster.status        # expect ResourceNotFoundException (the command exits non-zero)
+aws ec2 describe-vpcs --region <region> \
+  --filters "Name=tag:Name,Values=<cluster-name>" --query 'Vpcs[].VpcId'
 aws s3 ls | grep "<cluster-name>-"
 aws iam list-roles --query "Roles[?contains(RoleName, '<cluster-name>')].RoleName"
 ```
@@ -443,14 +536,14 @@ starts the same way (`<cluster-name>2`); those are not leftovers.
 ## Repository layout
 
 ```
-argocd/bootstrap/   ApplicationSets (platform services + self-service workloads)
+argocd/bootstrap/   ApplicationSets (platform services + workloads)
 platform/
   config/           BedrockModel CRD (bedrockmodel-crd.yaml) - Bedrock enrollment
-  config/kro/       VLLMEndpoint · LLMDEndpoint · LLMDDisaggEndpoint · AITeam (the API)
+  config/kro/       VLLMEndpoint · LLMDEndpoint · LLMDDisaggEndpoint · MultiNodeEndpoint · AITeam (the API)
   services/         litellm, litellm-sync, open-webui, langfuse, langfuse-clickhouse,
                     gpu-operator, cluster-dashboard (+ Platform Health Agent),
                     inference-gateway
-workloads/          Self-service YAMLs: models/ · scale-models/ · teams/
+workloads/          Workload YAMLs, committed by operators: models/ · scale-models/ · teams/
 platformctl         The unified CLI (use · up · status · tunnel · allow-ip · edge · new-model · onboard-team · upgrade · down · list-envs)
 ops/                platformctl implementation: ops/lib/ (helpers) · ops/image/ (cold-start build helpers) · ops/demos/ (demo scripts)
 terraform/          Infrastructure modules (VPC → IAM → EKS → observability)
@@ -465,13 +558,16 @@ UPGRADING.md        How to upgrade an environment to a newer release
 
 Infrastructure based on [Automated Provisioning of Application-Ready Amazon EKS Clusters](https://aws-solutions-library-samples.github.io/compute/automated-provisioning-of-application-ready-amazon-eks-clusters.html)
 from the AWS Solutions Library, extended with EKS Managed Capabilities,
-GPU-optimized Karpenter NodePools, and the self-service AI platform layer.
+GPU-optimized Karpenter NodePools, and the AI platform layer.
 
 ## License
 
 This sample is licensed under **MIT-0** (see [LICENSE](LICENSE)). It does not
 vendor any third-party source code; third-party components are pulled at deploy
 time from their official registries/charts and remain under their own licenses.
+Model weights are downloaded from Hugging Face or another source you choose and
+remain under the model's own license; MIT-0 does not cover them. Check the model
+card before use, in particular for commercial use and redistribution.
 The one exception is two font files the cluster dashboard serves, redistributed
 under the SIL Open Font License 1.1.
 See [THIRD-PARTY-LICENSES](THIRD-PARTY-LICENSES) for attribution.
