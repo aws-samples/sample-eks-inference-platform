@@ -163,13 +163,14 @@ class TestNewModel:
         _, out, _ = new_model([], ergo(), STOCKHOLM)
         spec = _manifest(out)["spec"]
         extra = spec["extraArgs"]
-        assert extra[extra.index("--moe-backend") + 1] == "marlin", "Ergo's routing needs Marlin experts on H200"
-        assert extra[extra.index("--all2all-backend") + 1] == "allgather_reducescatter"
+        # The H200 page's command (TP8): no MoE backend or all2all flag of its own.
+        assert spec["tensorParallelSize"] == 8 and "dataParallelSize" not in spec
+        assert "--moe-backend" not in extra and "--all2all-backend" not in extra
         env = spec["extraEnv"]
-        assert env["NCCL_CUMEM_ENABLE"] == "1"
-        # The recipe gives 1800 s; a 626 GB model gets the platform's hour.
+        assert env["VLLM_USE_RUST_FRONTEND"] == "1", "the recipe's own env stays"
+        # A 626 GB model gets the platform's hour.
         assert env["VLLM_ENGINE_READY_TIMEOUT_S"] == "3600"
-        assert env["LD_LIBRARY_PATH"].startswith("/usr/local/cuda/compat:"), "the recipe's own env stays"
+        assert "LD_LIBRARY_PATH" not in env, "the nodes' driver serves the build's CUDA 13.0"
         assert "deep_gemm_mega_moe" not in extra, "not the B300 layout's"
 
     def test_on_b300_its_own_flags(self, new_model):
@@ -190,6 +191,16 @@ class TestNewModel:
         _, out, _ = new_model(["--instance-type", "p6-b200.48xlarge"], ergo(), STOCKHOLM)
         spec = _manifest(out)["spec"]
         assert "gpuNames" not in spec
+
+    def test_on_llm_d_an_explicit_instance_type_keeps_its_gpu_type(self, new_model):
+        # The llm-d kinds have no instanceType. Live (bench, 2026-12-17): with neither field, an
+        # H200 model that scaled to zero woke on a p6-b300 node, more than twice the price.
+        code, out, err = new_model(["--tier", "llm-d", "--instance-type", "p5en.48xlarge"], ergo(),
+                                   frozenset(i.name for i in catalog.INSTANCES))
+        assert code == 0, out + err
+        spec = _manifest(out)["spec"]
+        assert spec["gpuNames"] == ["h200"] and "instanceType" not in spec
+        assert "gpuNames: [h200]" in err
 
     def test_a_model_without_a_recipe_is_unchanged(self, new_model):
         _, out, _ = new_model([], llama(), STOCKHOLM)

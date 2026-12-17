@@ -1,0 +1,16 @@
+{
+  "version": "v2026.12.3",
+  "previous": "v2026.12.2",
+  "kubernetes": {
+    "supported": [
+      "1.36",
+      "1.37"
+    ],
+    "recommended": "1.37"
+  },
+  "required_tfvars": [],
+  "manual_steps": [
+    "./platformctl new-model --users N now sizes for exactly N users at once, without spare room on each node, so it may recommend fewer nodes than before. Models already deployed do not change. For the previous sizing, add --utilization 0.7."
+  ],
+  "acknowledged_replacements": []
+}

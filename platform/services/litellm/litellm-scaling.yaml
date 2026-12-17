@@ -87,7 +87,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: redis
-          image: redis:8.12.1-alpine
+          image: redis:8.12.2-alpine
           args: ["--save", "", "--appendonly", "no", "--maxmemory", "200mb", "--maxmemory-policy", "allkeys-lru",
                  "--protected-mode", "no", "--requirepass", "$(REDIS_PASSWORD)"]
           # The password (Terraform: litellm-redis-auth) is the second lock after

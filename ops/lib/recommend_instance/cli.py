@@ -115,9 +115,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--verbose", action="store_true",
                    help="Print pricing API fallbacks and other diagnostics to stderr")
     p.add_argument("--utilization", type=float, default=DEFAULT_UTILIZATION_FACTOR,
-                   help=f"Target utilization factor for scaling mode — fraction of max "
-                        f"concurrency to plan for (default: {DEFAULT_UTILIZATION_FACTOR}). "
-                        f"Lower = more burst headroom.")
+                   help=f"Fraction of each node's concurrent-request capacity to plan for "
+                        f"(default: {DEFAULT_UTILIZATION_FACTOR}: --users is the peak). "
+                        f"Lower leaves headroom above --users, e.g. 0.8.")
     p.add_argument("--target-tok-s", type=float, default=None,
                    help="Per-user decode throughput SLO in fleet mode (default: disabled). "
                         "When set, caps per-instance concurrency so each user meets this "
@@ -563,6 +563,10 @@ def main(argv: list[str] | None = None) -> int:
     # A model newer than the platform's vLLM release would crash-loop on its GPU
     # node: stop before anything is written, unless an image is chosen for it.
     recipe = recipe_for(model.architecture or "", model.model_id)
+    if recipe is not None and args.vllm_image:
+        # The recipe's options are the ones the operator's image accepts.
+        from . import vllm_recipes
+        recipe = vllm_recipes.for_image(model.model_id, args.vllm_image)
     unsupported = unsupported_reason(model, args.vllm_image or (recipe.image if recipe else ""))
     if unsupported:
         sys.exit(explain(model.model_id, unsupported))

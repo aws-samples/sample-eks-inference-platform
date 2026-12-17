@@ -111,7 +111,8 @@ class TestRule:
 class TestRecipes:
     def test_ergos_recipe_from_the_site(self):
         r = recipes.recipe_for("ErgoForCausalLM", "Amazon-FMR/Ergo")
-        assert r.speculative == ("--speculative-config", DSPARK, "--draft-kv-pool")
+        # The official build rejects --draft-kv-pool (its saved probe): left out.
+        assert r.speculative == ("--speculative-config", DSPARK)
 
     def test_from_the_site(self):
         doc = json.loads((FIXTURES / "Amazon-FMR__Ergo.json").read_text(encoding="utf-8"))
@@ -144,7 +145,7 @@ class TestManifest:
         code, out, err = new_model(["--instance-type", "p5en.48xlarge"], ergo())
         assert code == 0, out + err
         args = _manifest(out)["spec"]["extraArgs"]
-        assert args[args.index("--speculative-config") + 1] == DSPARK and "--draft-kv-pool" in args
+        assert args[args.index("--speculative-config") + 1] == DSPARK and "--draft-kv-pool" not in args
 
     @pytest.mark.parametrize("users", [1, 64, 512])
     def test_the_manifest_and_the_note_agree(self, new_model, users):

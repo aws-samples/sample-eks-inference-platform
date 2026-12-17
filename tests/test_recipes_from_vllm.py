@@ -111,17 +111,27 @@ class TestErgoMatchesTheBuiltInRecipe:
                          "--data-parallel-multi-port-external-lb"):
                 assert flag not in layout.extra_args
 
-    def test_the_live_pages_give_each_gpu_its_default_preset(self):
-        # The saved site (conftest): /hw/h200.json renders single_node_tep (TP8),
-        # the H200 default preset is single_node_dep (TP4 x DP2, Marlin experts);
-        # that preset's rendering is the H200 layout.
+    def test_each_gpu_gets_the_command_its_page_renders(self):
+        # The saved site (conftest): /hw/h200.json renders single_node_tep (TP8)
+        # and /hw/b300.json the b300_tp8 preset. A GPU's page is the command the
+        # site shows as verified on that GPU; a preset's `default: true` only
+        # orders the preset list (H200's is single_node_dep, TP4 x DP2) and is
+        # not read in its place.
         r = recipes.recipe_for("ErgoForCausalLM", "Amazon-FMR/Ergo")
         h200, b300 = r.layouts["H200 141GB"], r.layouts["B300 288GB"]
-        assert (h200.tp, h200.dp, b300.tp, b300.dp) == (4, 2, 8, 1)
-        assert _tokens_after(h200.extra_args, "--moe-backend") == "marlin"
+        assert (h200.tp, h200.dp, b300.tp, b300.dp) == (8, 1, 8, 1)
+        assert "--moe-backend" not in h200.extra_args
+        assert "--all2all-backend" not in h200.extra_args
         assert _tokens_after(b300.extra_args, "--moe-backend") == "deep_gemm_mega_moe"
-        assert dict(h200.env)["VLLM_ENGINE_READY_TIMEOUT_S"] == "1800"
         assert "--speculative-config" not in h200.extra_args + b300.extra_args
+
+    def test_no_strategy_page_is_read_in_place_of_a_gpu_page(self, monkeypatch):
+        seen = []
+        real = vllm_recipes._fetch
+        monkeypatch.setattr(vllm_recipes, "_fetch", lambda url: seen.append(url) or real(url))
+        vllm_recipes._HW_CACHE.clear()
+        recipes.recipe_for("ErgoForCausalLM", "Amazon-FMR/Ergo")
+        assert not [u for u in seen if "/strategies/single_node" in u]
 
 
 class TestLookup:
@@ -272,12 +282,22 @@ class TestRecipeImageOnlyWhenNeeded:
         assert r.image == "vllm/vllm-openai:gemma4"
         assert any("could not be checked" in n for n in r.notes)
 
-    def test_a_moving_tag_is_flagged(self, monkeypatch):
+    def test_a_tag_is_pinned_to_the_build_it_points_to(self, monkeypatch):
+        from recommend_instance import image_registry, vllm_support
+        digest = "sha256:" + "a" * 64
+        monkeypatch.setattr(vllm_support, "supported_architectures", lambda tag: frozenset())
+        monkeypatch.setattr(vllm_recipes, "_fetch", lambda url: _doc(docker_image="vllm/vllm-openai:nightly"))
+        monkeypatch.setattr(image_registry, "resolve", lambda ref: image_registry.ImageInfo(digest, "13.2.1"))
+        r = recipes.recipe_for("NewForCausalLM", "org/nightly")
+        assert r.image == f"vllm/vllm-openai:nightly@{digest}"
+
+    def test_a_tag_that_cannot_be_resolved_is_flagged(self, monkeypatch):
         from recommend_instance import vllm_support
         monkeypatch.setattr(vllm_support, "supported_architectures", lambda tag: frozenset())
         monkeypatch.setattr(vllm_recipes, "_fetch", lambda url: _doc(docker_image="vllm/vllm-openai:nightly"))
         r = recipes.recipe_for("NewForCausalLM", "org/nightly")
-        assert any("moving tag" in n for n in r.notes)
+        assert r.image == "vllm/vllm-openai:nightly"
+        assert any("could not be resolved" in w for w in r.warnings)
 
     def test_the_recipes_own_library_path_is_kept(self):
         r = vllm_recipes.from_json(_doc(docker_image="vllm/vllm-openai:x", base_env={"LD_LIBRARY_PATH": "/opt/x"}),

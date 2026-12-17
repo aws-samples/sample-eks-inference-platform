@@ -14,7 +14,9 @@ from .vram import VramEstimate
 # Fleet scaling                                                               #
 # --------------------------------------------------------------------------- #
 
-DEFAULT_UTILIZATION_FACTOR = 0.70  # leave 30% headroom for burst traffic
+# --users is the peak number of concurrent users: a node is planned to its
+# full capacity for them (--utilization below 1.0 leaves headroom on top).
+DEFAULT_UTILIZATION_FACTOR = 1.0
 DEFAULT_TARGET_TOK_S       = 0.0   # disabled by default — only enforce when user explicitly sets SLO
 
 

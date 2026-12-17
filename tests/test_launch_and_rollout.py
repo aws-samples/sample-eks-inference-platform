@@ -145,6 +145,15 @@ class TestDiagnose:
                  nodeclaims=[_claim("p5.48xlarge", {"status": "False", "message": "InsufficientInstanceCapacity"})])
         assert not s.stuck and "no p5.48xlarge capacity" in s.stage and "capacity p5.48xlarge" in s.fix
 
+    def test_no_capacity_between_two_claims_keeps_trying(self):
+        # Live, B300 (us-west-2, 2026-12-16): Karpenter deleted the failed claim and the
+        # pod's event was all that said why; the node came 10 minutes later by itself.
+        event = ("NodeClaim gpu-large-lhgps nominated for this pod failed to launch: creating instance, "
+                 "insufficient capacity, with fleet error(s), InsufficientInstanceCapacity: We currently "
+                 "do not have sufficient p6-b300.48xlarge capacity in the Availability Zone you requested")
+        s = diag(app=_app(), pods=[_pod(scheduled=False, age_s=600)], events={"m-0": event})
+        assert not s.stuck and "no GPU capacity" in s.stage and s.detail == "Karpenter keeps trying"
+
     def test_a_node_on_its_way(self):
         s = diag(app=_app(), pods=[_pod(scheduled=False)], nodeclaims=[_claim()])
         assert (s.stage, s.detail) == ("waiting for a GPU node", "Karpenter is launching g6e.2xlarge")

@@ -38,14 +38,16 @@ LANGFUSE_IP=$(kubectl get svc langfuse-web -n "$NAMESPACE" -o jsonpath='{.spec.c
 # port (4180) and map it to local :9090, keeping the same URL for the operator.
 DASHBOARD_IP=$(kubectl get svc oauth2-proxy -n "$NAMESPACE" -o jsonpath='{.spec.clusterIP}')
 DASHBOARD_REMOTE_PORT=$(kubectl get svc oauth2-proxy -n "$NAMESPACE" -o jsonpath='{.spec.ports[0].port}')
-# ArgoCD lives in its own namespace. argocd-server serves TLS on 443, so this
-# tunnel is HTTPS (self-signed cert — accept the browser warning).
-ARGOCD_IP=$(kubectl get svc argocd-server -n argocd -o jsonpath='{.spec.clusterIP}')
+# Self-managed ArgoCD (eks_capabilities = false) runs argocd-server in the argocd
+# namespace; it serves TLS on 443, so that tunnel is HTTPS (self-signed cert —
+# accept the browser warning). The EKS Managed Capability runs ArgoCD in the AWS
+# control plane: no Service in the cluster, its UI has its own URL.
+ARGOCD_IP=$(kubectl get svc argocd-server -n argocd -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)
 echo "  open-webui:        $OPENWEBUI_IP:8080"
 echo "  litellm:           $LITELLM_IP:4000"
 echo "  langfuse-web:      $LANGFUSE_IP:3000"
 echo "  cluster-dashboard: $DASHBOARD_IP:$DASHBOARD_REMOTE_PORT (via oauth2-proxy, so Approve/Dismiss are authenticated)"
-echo "  argocd-server:     $ARGOCD_IP:443 (HTTPS)"
+[ -n "$ARGOCD_IP" ] && echo "  argocd-server:     $ARGOCD_IP:443 (HTTPS)"
 
 echo ""
 echo "→ Starting SSM tunnels (via ClusterIP — bypasses ALB allowlist)..."
@@ -53,7 +55,12 @@ echo "  Open WebUI:  http://localhost:8080"
 echo "  LiteLLM:     http://localhost:4000"
 echo "  Langfuse:    http://localhost:3000"
 echo "  Dashboard:   http://localhost:9090"
-echo "  ArgoCD:      https://localhost:8090"
+if [ -n "$ARGOCD_IP" ]; then
+  echo "  ArgoCD:      https://localhost:8090"
+else
+  echo "  ArgoCD:      managed by EKS, not tunnelled: open its URL from the EKS console"
+  echo "               (cluster → Capabilities) or the Terraform output argocd_url"
+fi
 echo ""
 
 # Each SSM port-forwarding session can go idle and exit on its own (default
@@ -64,12 +71,16 @@ echo ""
 # dead OR stops answering, so a long demo keeps working without a manual restart.
 # (Plain indexed arrays, not associative — this must run on bash 3.2, macOS's
 # default /bin/bash, which has no `declare -A`.)
-LOCAL_PORTS=(8080 4000 3000 9090 8090)
-REMOTE_HOSTS=("$OPENWEBUI_IP" "$LITELLM_IP" "$LANGFUSE_IP" "$DASHBOARD_IP" "$ARGOCD_IP")
-REMOTE_PORTS=(8080 4000 3000 "$DASHBOARD_REMOTE_PORT" 443)
-SCHEMES=(http http http http https)
-SSM_PIDS=(0 0 0 0 0)
-FAILS=(0 0 0 0 0)
+LOCAL_PORTS=(8080 4000 3000 9090)
+REMOTE_HOSTS=("$OPENWEBUI_IP" "$LITELLM_IP" "$LANGFUSE_IP" "$DASHBOARD_IP")
+REMOTE_PORTS=(8080 4000 3000 "$DASHBOARD_REMOTE_PORT")
+SCHEMES=(http http http http)
+if [ -n "$ARGOCD_IP" ]; then
+  LOCAL_PORTS+=(8090); REMOTE_HOSTS+=("$ARGOCD_IP"); REMOTE_PORTS+=(443); SCHEMES+=(https)
+fi
+SSM_PIDS=(); FAILS=()
+for _ in "${LOCAL_PORTS[@]}"; do SSM_PIDS+=(0); FAILS+=(0); done
+FORWARDS=$(seq 0 $(( ${#LOCAL_PORTS[@]} - 1 )))
 
 # Only one tunnel can own the local ports. A second one starts sessions that
 # silently fail to bind, so stop any tunnel already running and take over.
@@ -131,14 +142,14 @@ port_answers() {
   [ -n "$code" ] && [ "$code" != "000" ]
 }
 
-for i in 0 1 2 3 4; do start_forward "$i"; done
+for i in $FORWARDS; do start_forward "$i"; done
 
-cleanup() { for i in 0 1 2 3 4; do stop_forward "$i"; done; exit; }
+cleanup() { for i in $FORWARDS; do stop_forward "$i"; done; exit; }
 trap cleanup INT TERM
 
 while true; do
   sleep 30
-  for i in 0 1 2 3 4; do
+  for i in $FORWARDS; do
     if ! kill -0 "${SSM_PIDS[$i]}" 2>/dev/null; then
       echo "→ tunnel :${LOCAL_PORTS[$i]} died, restarting..." >&2
       start_forward "$i"

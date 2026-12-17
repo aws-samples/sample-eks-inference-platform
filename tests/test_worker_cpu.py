@@ -87,8 +87,8 @@ class TestManifest:
         code, out, err = new_model(["--instance-type", "p5en.48xlarge"], ergo())
         assert code == 0, out + err
         spec = _manifest(out)["spec"]
-        assert spec["dataParallelSize"] == 2 and spec["workerCpu"] == "12"
-        assert "8 GPU workers" in out and "2 engine cores" in out
+        assert "dataParallelSize" not in spec and spec["workerCpu"] == "12"
+        assert "8 GPU workers" in out and "1 engine core" in out
 
     def test_a_one_gpu_model_is_written_as_before(self, new_model):
         code, out, err = new_model([], llama(8e9))

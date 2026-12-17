@@ -25,6 +25,7 @@ import yaml
 from recommend_instance import catalog, cli, recipes
 from recommend_instance.model import ModelSpec
 from recommend_instance.paths import is_valid_image_ref
+from ergo_build import ERGO_BUILD  # noqa: E402
 from new_model_output import manifest as _show_manifest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -238,8 +239,10 @@ class TestRecipes:
         code, out, err = new_model(["--instance-type", "p5en.48xlarge"], ergo())
         assert code == 0, out + err
         spec = _manifest(out)["spec"]
-        assert spec["image"] == "vllm/vllm-openai:amazon-fmr-ergo"
-        assert (spec["gpuCount"], spec["tensorParallelSize"], spec["dataParallelSize"]) == (8, 4, 2)
+        # The build the recipe's tag points to (conftest: its 2026-12-13 build),
+        # with the layout the site renders on H200's page.
+        assert spec["image"] == f"vllm/vllm-openai:amazon-fmr-ergo@{ERGO_BUILD}"
+        assert (spec["gpuCount"], spec["tensorParallelSize"]) == (8, 8) and "dataParallelSize" not in spec
         assert spec["expertParallel"] is True
         assert (spec["toolCallParser"], spec["reasoningParser"]) == ("ergo", "ergo")
         assert "Ergo's recipe" in out
@@ -255,7 +258,7 @@ class TestRecipes:
         code, out, err = new_model(["--instance-type", "p6-b200.48xlarge"], ergo())
         assert code == 0, out + err
         spec = _manifest(out)["spec"]
-        assert spec["image"] == "vllm/vllm-openai:amazon-fmr-ergo" and spec["expertParallel"] is True
+        assert spec["image"] == f"vllm/vllm-openai:amazon-fmr-ergo@{ERGO_BUILD}" and spec["expertParallel"] is True
         # TP8, the engine the recipe documents for B300: said on the Serving row
         text = " ".join(w for w in out.split() if w != "│")
         assert "Ergo's recipe, documented for B300 and H200" in text and "no documented layout" not in text
@@ -283,9 +286,9 @@ class TestCatalog:
 
 
 
-def test_the_ergo_recipe_puts_the_cuda_compat_libraries_first():
+def test_the_ergo_build_runs_on_the_nodes_driver_without_compat_libraries():
+    # Its CUDA is 13.0 (conftest), which the nodes' driver (580) serves: the
+    # image's compatibility libraries first gave CUDA error 803 (2026-12-16).
     from recommend_instance.recipes import recipe_for
     env = dict(recipe_for("ErgoForCausalLM", "Amazon-FMR/Ergo").extra_env)
-    assert env["LD_LIBRARY_PATH"].startswith("/usr/local/cuda/compat:")
-    # The image's own library path stays behind it.
-    assert "/usr/local/cuda/lib64" in env["LD_LIBRARY_PATH"]
+    assert "LD_LIBRARY_PATH" not in env

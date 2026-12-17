@@ -102,8 +102,9 @@ class UntrustedRecipe(ValueError):
 
 def trusted_recipe_image(ref: str) -> bool:
     return TRUSTED_RECIPE_IMAGE.match(ref) is not None
+
+
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-_MOVING_TAGS = ("nightly", "latest")
 # Environment of other accelerator stacks (Huawei Ascend / HCCL, AMD ROCm).
 _OTHER_ACCELERATOR_ENV = ("HCCL_", "ASCEND_", "VLLM_ASCEND_", "PYTORCH_NPU_", "TASK_QUEUE_ENABLE",
                           "VLLM_ROCM_", "ROCM_", "HIP_", "HSA_")
@@ -114,12 +115,14 @@ class RecipeUnavailable(Exception):
 
 
 _CACHE: dict[str, tuple[Recipe | None, str]] = {}
+_UNCHECKED: dict[str, Recipe] = {}          # before image_check: for --vllm-image
 _DISAGG_CACHE: dict[tuple[str, str], tuple[Disaggregated | None, str]] = {}
 _MULTI_CACHE: dict[tuple[str, str, str], tuple[MultiNodeRecipe | None, str]] = {}
 
 
 def clear_cache() -> None:
     _CACHE.clear()
+    _UNCHECKED.clear()
     _DISAGG_CACHE.clear()
     _MULTI_CACHE.clear()
     _HW_CACHE.clear()
@@ -166,13 +169,27 @@ def _read(model_id: str, architecture: str) -> tuple[Recipe | None, str]:
     if doc is None:
         return None, ""
     try:
-        page_id = str(doc.get("hf_id") or (doc.get("model") or {}).get("model_id") or model_id)
-        recipe = from_json(doc, model_id, architecture, _renderings(doc, model_id, _variant(doc, model_id, page_id)[0]))
+        recipe = from_json(doc, model_id, architecture, _renderings(doc, model_id))
     except UntrustedRecipe as e:
         return None, f"the recipe for {model_id} on recipes.vllm.ai is not used: {e}. no recipe applied"
     except (KeyError, TypeError, ValueError, AttributeError) as e:
         return None, f"could not read the recipe for {model_id} on recipes.vllm.ai ({e}): no recipe applied"
-    return _image_only_if_needed(recipe, architecture), ""
+    base = _image_only_if_needed(recipe, architecture)
+    _UNCHECKED[model_id] = base
+    from . import image_check
+    return image_check.checked(base), ""
+
+
+def for_image(model_id: str, image: str) -> Recipe | None:
+    """The model's recipe checked against `image` instead of the recipe's own
+    (--vllm-image): its options are the ones that image accepts."""
+    base = _UNCHECKED.get(model_id)
+    if base is None or not image:
+        return lookup(model_id)
+    from . import image_check
+    recipe = image_check.checked(replace(base, image=image))
+    _CACHE[model_id] = (recipe, _CACHE.get(model_id, (None, ""))[1])
+    return recipe
 
 
 def _image_only_if_needed(recipe: Recipe, architecture: str) -> Recipe:
@@ -193,11 +210,6 @@ def _image_only_if_needed(recipe: Recipe, architecture: str) -> Recipe:
     if served is None:
         notes.append(f"The recipe's image {recipe.image} is used: whether vLLM {tag or '(unknown)'} serves "
                      f"{architecture} could not be checked.")
-    tag_part = recipe.image.split("@", 1)[0].rsplit("/", 1)[-1]
-    image_tag = tag_part.split(":", 1)[1] if ":" in tag_part else "latest"
-    if "@sha256:" not in recipe.image and (image_tag in _MOVING_TAGS or image_tag.endswith("-nightly")):
-        notes.append(f"{recipe.image} is a moving tag: each restart may pull another build. Pin a digest with "
-                     "--vllm-image to keep one.")
     return replace(recipe, notes=tuple(notes))
 
 
@@ -359,7 +371,7 @@ def _layouts(doc: dict, variant: str = "default") -> dict[str, Layout]:
 def _rendered_layout(r: dict, variant: str, spec_flags: set[str]) -> tuple[Layout, bool] | None:
     """(layout, expert parallel) of one of the site's resolved single-node
     commands (recommended_command, /<model>/hw/<hw>.json): what the recipe runs
-    on that GPU, its default preset baked in. None for another checkpoint
+    on that GPU, as the site renders it. None for another checkpoint
     variant, a multi-node or P/D command, or one that is not a plain
     `vllm serve`. The speculative flags stay with the recipe's speculative
     decoding (used only where it pays)."""
@@ -582,8 +594,25 @@ def lookup_disaggregated(model_id: str, gpu: str, default_hardware: str = "") ->
         return None
     key = (model_id, gpu)
     if key not in _DISAGG_CACHE:
-        _DISAGG_CACHE[key] = _read_disaggregated(model_id, gpu, default_hardware)
+        found, note = _read_disaggregated(model_id, gpu, default_hardware)
+        if found is not None:
+            found = replace(found, prefill=_layout_for_image(model_id, found.prefill),
+                            decode=_layout_for_image(model_id, found.decode))
+        _DISAGG_CACHE[key] = (found, note)
     return _DISAGG_CACHE[key][0]
+
+
+def _args_for_image(model_id: str, tokens: tuple[str, ...]) -> tuple[str, ...]:
+    """A rendering's arguments without the options the model's image rejects (image_check)."""
+    recipe = _CACHE.get(model_id, (None, ""))[0]
+    if recipe is None or not recipe.image:
+        return tokens
+    from . import image_check
+    return image_check.check_args(tokens, recipe.image)
+
+
+def _layout_for_image(model_id: str, layout: Layout) -> Layout:
+    return replace(layout, extra_args=_args_for_image(model_id, layout.extra_args))
 
 
 def disaggregated_for(recipe: Recipe | None, model_id: str, gpu: str) -> Disaggregated | None:
@@ -672,7 +701,10 @@ def lookup_multi_node(model_id: str, gpu: str, nodes: int = 2,
         return None
     key = (model_id, gpu, strategy)
     if key not in _MULTI_CACHE:
-        _MULTI_CACHE[key] = _read_multi_node(model_id, gpu, nodes, default_hardware, strategy)
+        found, note = _read_multi_node(model_id, gpu, nodes, default_hardware, strategy)
+        if found is not None:
+            found = replace(found, extra_args=_args_for_image(model_id, found.extra_args))
+        _MULTI_CACHE[key] = (found, note)
     return _MULTI_CACHE[key][0]
 
 
@@ -755,54 +787,21 @@ def _hw_doc(model_id: str, hw: str) -> dict:
     return _HW_CACHE[url]
 
 
-def _default_preset_strategy(doc: dict, hw: str, variant: str) -> str:
-    """The single-node strategy of `hw`'s default preset for the checkpoint's
-    variant ("" when it has none): the configuration that GPU serves with by
-    default (the site's SCHEMA.md, `presets`)."""
-    for p in (doc.get("presets") or {}).values():
-        if not isinstance(p, dict) or not p.get("default") or p.get("hardware") != hw:
-            continue
-        strategy, variants = str(p.get("strategy", "")), p.get("variants")
-        if strategy.startswith("single_node") and (not isinstance(variants, list) or variant in variants):
-            return strategy
-    return ""
-
-
-def _strategy_doc(model_id: str, hw: str, strategy: str, default_hardware: str) -> dict:
-    """The site's command for `strategy` on `hw` (the default hardware's sits
-    at the legacy /strategies/ path), read once; {} when there is none."""
-    urls = [f"{SITE}/{model_id}/hw/{hw}/strategies/{strategy}.json"]
-    if hw == default_hardware:
-        urls.append(f"{SITE}/{model_id}/strategies/{strategy}.json")
-    for url in urls:
-        if url not in _HW_CACHE:
-            try:
-                _HW_CACHE[url] = _fetch(url) or {}
-            except RecipeUnavailable:
-                _HW_CACHE[url] = {}
-        doc = _HW_CACHE[url]
-        if doc and doc.get("hardware") in (None, hw):
-            return doc
-    return {}
-
-
-def _renderings(doc: dict, model_id: str, variant: str = "default") -> dict[str, dict]:
+def _renderings(doc: dict, model_id: str) -> dict[str, dict]:
     """The command the site resolves for every EC2 GPU type it renders the
-    model on, read in parallel. A GPU type's page (/hw/<hw>.json) renders the
-    recipe's recommended strategy; when the GPU's default preset is of another
-    strategy (Ergo on H200: the page TP8, the default preset TP4 x DP2 with the
-    MoE kernel Ergo needs), that preset's rendering is the GPU's command."""
+    model on, read in parallel: the recipe's recommended_command for its
+    default hardware, /<model>/hw/<hw>.json for the others. That page is what
+    the site shows as verified on the GPU. A preset's `default: true` only
+    orders the preset list (Ergo on H200: the page TP8, the first preset
+    TP4 x DP2) and is used only for a GPU without a page (_layouts). The
+    page is per checkpoint already."""
     from concurrent.futures import ThreadPoolExecutor
     rc = doc.get("recommended_command") or {}
     default = str(rc.get("hardware") or "")
     hws = [h for h in dict.fromkeys([default, *(rc.get("by_hardware") or {})]) if h in HARDWARE_GPU]
 
     def one(hw: str) -> dict:
-        page = rc if hw == default else _hw_doc(model_id, hw)
-        strategy = _default_preset_strategy(doc, hw, variant)
-        if strategy and page.get("strategy") != strategy:
-            return _strategy_doc(model_id, hw, strategy, default) or page
-        return page
+        return rc if hw == default else _hw_doc(model_id, hw)
     if not hws:
         return {}
     with ThreadPoolExecutor(max_workers=len(hws)) as pool:

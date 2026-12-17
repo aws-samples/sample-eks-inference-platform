@@ -103,6 +103,9 @@ class Recipe:
     gpu_env:          Mapping[str, tuple[tuple[str, str], ...]] = field(default_factory=dict)
     unsupported_gpus: tuple[str, ...] = ()       # Karpenter GPU names the recipe marks unsupported
     notes:            tuple[str, ...] = ()
+    # What the operator must see in the recommendation (image_check): an
+    # image that could not be resolved, or whose options were not checked.
+    warnings:         tuple[str, ...] = ()
     # The recipe's speculative decoding (a draft model): the flags, used only
     # where it pays (speculative.enabled); the draft's weights are looked up on
     # Hugging Face for the GPU memory.

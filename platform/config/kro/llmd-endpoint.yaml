@@ -117,7 +117,7 @@ spec:
       # node's disk. The model must be in the cache first: platformctl cache-model.
       # Ignored on a cluster without a model cache bucket.
       streamFromCache:      "boolean | default=false"
-      routerChartVersion:   "string  | default=v1.0.0"
+      routerChartVersion:   "string  | default=v1.1.0"
       # enum rejects typos at admission; without it a misspelled profile silently
       # fell through the CEL scorer-weight ternaries to the 'balanced' weights.
       routingProfile:       'string | default=balanced enum="balanced,prefix,throughput,latency"'   # -> EPP scorer weights

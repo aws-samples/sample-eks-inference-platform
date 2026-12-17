@@ -17,6 +17,7 @@ import pytest
 from recommend_instance import catalog, cli
 from recommend_instance.model import ModelSpec
 from new_model_output import manifest as _show_manifest, manifest_text as _show_manifest_text  # noqa: E402,F401
+from ergo_build import ERGO_BUILD  # noqa: E402
 
 STATIC_PRICES = {i.name: i.price_usd_h for i in catalog.INSTANCES}
 
@@ -136,7 +137,7 @@ class TestForced:
     def test_the_recipe_and_the_image_flag_apply(self, new_model):
         _, out, _ = new_model(["--nodes", "2", "--instance-type", "p6-b300.48xlarge"], bf16_ergo())
         spec = _manifest(out)["spec"]
-        assert spec["image"] == "vllm/vllm-openai:amazon-fmr-ergo" and spec["expertParallel"] is True
+        assert spec["image"] == f"vllm/vllm-openai:amazon-fmr-ergo@{ERGO_BUILD}" and spec["expertParallel"] is True
         assert (spec["toolCallParser"], spec["reasoningParser"]) == ("ergo", "ergo")
         _, out, _ = new_model(["--nodes", "2", "--instance-type", "p6-b300.48xlarge", "--vllm-image",
                                "example.com/v:1"], bf16_ergo())
@@ -174,11 +175,11 @@ def test_a_large_group_gets_an_hour_to_start(new_model):
 
 
 def test_the_recipes_environment_goes_into_the_manifest(new_model):
-    # Ergo's image needs CUDA forward compatibility on a node whose driver is
-    # older than its CUDA 13.2 (live on B200 with driver 580, 2026-12-03).
+    # The recipe's own env, without the CUDA compat path: the official build's
+    # CUDA 13.0 is what the nodes' driver 580 serves (image_check.py).
     _, out, _ = new_model(["--nodes", "2", "--instance-type", "p6-b300.48xlarge"], bf16_ergo())
     env = _manifest(out)["spec"]["extraEnv"]
-    assert env["LD_LIBRARY_PATH"].split(":")[0] == "/usr/local/cuda/compat"
+    assert env["VLLM_USE_RUST_FRONTEND"] == "1" and "LD_LIBRARY_PATH" not in env
 
 
 

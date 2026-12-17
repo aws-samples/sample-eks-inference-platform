@@ -173,6 +173,9 @@ def _pending(pod: dict, snap: Snapshot, now: datetime) -> Status:
     if snap.nodeclaims:
         return Status("waiting for a GPU node", f"Karpenter is launching {_instance_type(snap.nodeclaims[-1])}")
     event = snap.events.get(pod["metadata"]["name"], "")
+    if any(e in event for e in CAPACITY_ERRORS):     # between a failed claim and Karpenter's next one
+        return Status("EC2 has no GPU capacity in the cluster's zones now", "Karpenter keeps trying",
+                      fix="wait, or reserve it: ./platformctl capacity <instance-type>")
     if event and _age_s(pod, now) > UNSCHEDULABLE_PATIENCE_S:
         return Status("no node can run the pod", event, stuck=True,
                       fix="kubectl get nodepools; the GPU NodePools' limits or instance requirements may exclude it")

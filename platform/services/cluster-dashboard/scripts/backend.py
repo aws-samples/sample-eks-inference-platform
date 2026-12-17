@@ -22,7 +22,7 @@ log = logging.getLogger("dashboard")
 
 # Python packages for the Remediator Job. The exact `name==version` pins stay
 # in this file: automated dependency updates look for them here.
-REMEDIATOR_PIP_PACKAGES = "psycopg[binary]==3.3.10 awslabs.eks-mcp-server==0.2.5"
+REMEDIATOR_PIP_PACKAGES = "psycopg[binary]==3.3.10 awslabs.eks-mcp-server==0.2.6"
 
 
 def build_remediator_job(investigation_id: str, settings: config.Settings | None = None) -> dict:

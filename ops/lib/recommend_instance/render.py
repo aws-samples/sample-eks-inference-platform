@@ -384,7 +384,8 @@ def print_human(
     table, common, rows = alternatives_table(args, C, shown=banner_opt, everything=True)
     if table and is_fleet_mode:
         target = (f"{args.target_tok_s:.0f} tok/s or more each" if args.target_tok_s > 0 else "a usable speed each")
-        note = f"{args.target_users:,} users, {target} · {100 - int(args.utilization * 100)}% headroom for bursts"
+        headroom = 100 - round(args.utilization * 100)
+        note = f"{args.target_users:,} users, {target}" + (f" · {headroom}% headroom for bursts" if headroom > 0 else "")
         out += [""] + sp.section("Fleet options", note, table + [footnote], C)
     elif table:
         out += [""] + sp.section("Options", options_note(args, model, rows, common), table + [footnote], C)
@@ -1056,10 +1057,15 @@ def build_endpoint_yaml(
     is_disagg = kind == "LLMDDisaggEndpoint"
     is_llmd = kind == "LLMDEndpoint"
     is_llmd_family = is_llmd or is_disagg
-    if getattr(args, "instance_type", None) and is_llmd_family:
+    # The llm-d kinds have no instanceType: they keep the instance's GPU type
+    # (gpuNames), or a model that scales to zero can wake on any large GPU.
+    pinned_gpu = (gpu_name(best.instance.gpu) if getattr(args, "instance_type", None) and is_llmd_family
+                  and getattr(best, "instance", None) is not None else "")
+    if pinned_gpu:
         sys.stderr.write(
-            f"warning: --instance-type {args.instance_type} applies to the vllm tier only; "
-            f"ignoring it for {kind} (the llm-d CRDs have no instanceType field).\n")
+            f"warning: --instance-type {args.instance_type} applies to the vllm tier only; {kind} has no "
+            f"instanceType field, so the manifest keeps its GPU type (gpuNames: [{pinned_gpu}]) and "
+            f"Karpenter picks the instance.\n")
     # shared time-slicing is a single-replica, non-llm-d feature.
     shared = (not scaling) and (not is_llmd_family) and best.total_gpus == 1 and best.shared_eligible
 
@@ -1147,6 +1153,8 @@ def build_endpoint_yaml(
     chosen_gpu = gpu_name(inst.gpu) if inst is not None else ""
     if chosen_gpu and chosen_gpu in getattr(args, "gpu_names", ()):
         lines.append(f"  gpuNames: [{chosen_gpu}]   # the GPU type of the recipe's layout; Karpenter picks the instance")
+    elif pinned_gpu:
+        lines.append(f"  gpuNames: [{pinned_gpu}]   # the GPU type of --instance-type; Karpenter picks the instance")
     wm_override = getattr(args, "worker_memory", None)
     if wm_override:
         lines.append(f'  workerMemory: "{_valid_quantity(wm_override, "--worker-memory")}"   # set via --worker-memory')

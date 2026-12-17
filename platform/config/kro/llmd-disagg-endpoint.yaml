@@ -115,7 +115,7 @@ spec:
       # node's disk. The model must be in the cache first: platformctl cache-model.
       # Ignored on a cluster without a model cache bucket.
       streamFromCache:      "boolean | default=false"
-      routerChartVersion:   "string  | default=v1.0.0"
+      routerChartVersion:   "string  | default=v1.1.0"
       routingProfile:       'string | default=prefix enum="balanced,prefix,throughput,latency"'
       # True prefill/decode disaggregation (via the decode routing-sidecar + EPP
       # disagg-profile-handler). pdDisaggregation selects the PD decider:

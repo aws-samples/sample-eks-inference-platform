@@ -92,7 +92,7 @@ spec:
             type: helm
             chart: langfuse
             chartRepo: https://langfuse.github.io/langfuse-k8s
-            chartVersion: "2.4.0"
+            chartVersion: "2.4.1"
             valuesPath: platform/services/langfuse/helm-values.yaml
             tier: platform
           # Langfuse's ClickHouse (single node, official image). The chart 2.x can

@@ -160,7 +160,7 @@ spec:
               # it succeeds, and during a rollout the previous pod keeps
               # serving. pip's error is in this container's log. Exact pins
               # only, kept on this line for automated dependency updates.
-              pip install --no-cache-dir --target=/pydeps kubernetes==37.0.3 psycopg[binary]==3.3.10 pyyaml==6.0.4 boto3==1.44.23 'pyjwt[crypto]==2.15.1'
+              pip install --no-cache-dir --target=/pydeps kubernetes==37.0.3 psycopg[binary]==3.3.10 pyyaml==6.0.5 boto3==1.45.2 'pyjwt[crypto]==2.15.1'
           volumeMounts:
             - name: pydeps
               mountPath: /pydeps

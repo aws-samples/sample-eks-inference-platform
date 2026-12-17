@@ -56,6 +56,24 @@ HF_FIXTURES = {
 }
 
 
+
+
+def _registry_fixtures():
+    from ergo_build import ERGO_BUILD
+    from recommend_instance.image_registry import ImageInfo
+    return {"vllm/vllm-openai:amazon-fmr-ergo": ImageInfo(ERGO_BUILD, "13.0.3")}
+
+
+class _LazyRegistry(dict):
+    def get(self, key, default=None):
+        if not self:
+            self.update(_registry_fixtures())
+        return super().get(key, default)
+
+
+REGISTRY_FIXTURES = _LazyRegistry()
+
+
 def _site_fixture(url: str):
     """recipes.vllm.ai as saved under fixtures/vllm_recipes/site/ (the page at
     <site>/<path>.json is site/<path>.json); anything else is a 404."""
@@ -85,6 +103,10 @@ def _no_recipe_site_or_vllm_registry(monkeypatch):
         yield
         return
     monkeypatch.setattr(vllm_recipes, "_fetch", _site_fixture)
+    # Image registries: the Ergo recipe's tag points to its 2026-12-13 build
+    # (CUDA 13.0.3, probed under image_flags/); any other image is unreadable.
+    from recommend_instance import image_registry
+    monkeypatch.setattr(image_registry, "resolve", lambda ref: REGISTRY_FIXTURES.get(ref.split("@", 1)[0]))
     monkeypatch.setattr(vllm_support, "_fetch_registry", lambda tag: None)
     # The draft model's size, which new-model reads from Hugging Face.
     from recommend_instance import model

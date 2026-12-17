@@ -267,9 +267,10 @@ class TestNumbers:
         out = new_model(["--json"], ergo())
         import json
         d = json.loads(out)
-        assert d["recommended"]["layout"] == "TP4 × DP2"
+        assert d["recommended"]["layout"] == "TP8"
         text = _row(new_model([], ergo()), "Context")
-        held = int(re.search(r"~([\d,]+) tokens", text).group(1).replace(",", ""))
+        # TP8 on H200 holds the whole 1M window ("the model's full window, N tokens").
+        held = int(re.search(r"~?([\d,]+) tokens", text).group(1).replace(",", ""))
         # the same function the verbose box uses, on the deployed option
         from recommend_instance.recommend import apply_deployed_layouts, find_options
         from recommend_instance.recipes import recipe_for
@@ -281,7 +282,9 @@ class TestNumbers:
         o = next(o for o in apply_deployed_layouts(opts, recipe_for(spec.architecture, spec.model_id), spec, "mxfp4", "fp16", 1,
                                                    vram=vram) if o.instance.name == "p5e.48xlarge")
         args = argparse.Namespace(max_model_len=-1, kv_quant="fp16", seq=8192)
-        assert held == round(context_tokens(spec, vram, o, args), -2)
+        expected = context_tokens(spec, vram, o, args)
+        assert held == (spec.max_position if "full window" in text else round(expected, -2))
+        assert expected >= held, "the KV cache holds what the row says"
 
     def test_users_at_once_for_a_small_model(self, new_model):
         speed = _row(new_model([], dense()), "Speed")

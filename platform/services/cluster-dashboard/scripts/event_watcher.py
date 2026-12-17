@@ -65,7 +65,7 @@ PHA_ENABLED = bool(os.environ.get("KIRO_API_KEY", "").strip())
 # awslabs.eks-mcp-server for kiro-cli's read-only Kubernetes tools. The exact
 # `name==version` pins stay in this file: automated dependency updates look for
 # them here.
-INVESTIGATOR_PIP_PACKAGES = "psycopg[binary]==3.3.10 awslabs.eks-mcp-server==0.2.5"
+INVESTIGATOR_PIP_PACKAGES = "psycopg[binary]==3.3.10 awslabs.eks-mcp-server==0.2.6"
 
 
 # ---------------------------------------------------------------------------

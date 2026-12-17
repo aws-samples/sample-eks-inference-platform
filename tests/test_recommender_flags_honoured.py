@@ -73,7 +73,7 @@ class TestExplicitTp:
     def test_without_tp_the_recipes_layout_applies(self, new_model):
         _, out, _ = new_model(["--instance-type", "p5en.48xlarge"], ergo())
         spec = _manifest(out)["spec"]
-        assert (spec["tensorParallelSize"], spec["dataParallelSize"]) == (4, 2)
+        assert spec["tensorParallelSize"] == 8 and "dataParallelSize" not in spec   # the H200 page
 
 
 class TestMultiNodeFlags:

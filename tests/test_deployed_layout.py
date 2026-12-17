@@ -10,6 +10,12 @@ p5e): past 64 users each answer stays at ~31-32 tok/s and the rest queue
 
 layout.deployed_layout() is the one answer: the pick, every table row, the
 JSON, the manifest and the speed come from it.
+
+Since 2026-12-16 a GPU's layout is the command its page on the site renders
+(Ergo on H200: TP8). A GPU without a page uses its preset (Ergo's H200 preset:
+TP4 x DP2, --max-num-seqs 32). These tests hide the H200 page so H200 keeps
+that data-parallel layout: what they check is how a recipe's layout reaches
+every output, whatever the GPU.
 """
 from __future__ import annotations
 
@@ -33,6 +39,14 @@ from new_model_output import manifest as _show_manifest  # noqa: E402
 STATIC_PRICES = {i.name: i.price_usd_h for i in catalog.INSTANCES}
 INSTANCE = {i.name: i for i in catalog.INSTANCES}
 EVERYWHERE = frozenset(i.name for i in catalog.INSTANCES)
+
+
+@pytest.fixture(autouse=True)
+def _h200_without_its_page(monkeypatch):
+    from recommend_instance import vllm_recipes
+    site = vllm_recipes._fetch
+    monkeypatch.setattr(vllm_recipes, "_fetch", lambda url: None if url.endswith("/hw/h200.json") else site(url))
+    vllm_recipes.clear_cache()
 
 
 def _ergo_recipe():
