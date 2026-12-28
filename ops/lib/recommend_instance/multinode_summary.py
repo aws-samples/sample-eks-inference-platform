@@ -27,7 +27,7 @@ def held_tokens(model: ModelSpec, vram: VramEstimate, opt: MultiNodeOption, args
     """Tokens of KV cache the group holds for one request."""
     lay = deployed(opt, model, args)
     return kv_capacity_tokens(model, lay.kv_quant, opt.nodes * opt.instance.total_vram_gb,
-                              weights_gb=vram.weights_gb, tp=lay.tp)
+                              weights_gb=vram.weights_gb, tp=lay.tp, gpus=opt.nodes * opt.instance.num_gpus)
 
 
 def speed_text(model: ModelSpec, vram: VramEstimate, opt: MultiNodeOption, args) -> str:
@@ -80,6 +80,7 @@ def warnings(model: ModelSpec, vram: VramEstimate, opt: MultiNodeOption, args, p
     out.append(getattr(args, "quota_note", ""))
     out.append(recipe_layout_note(model, opt, args))
     out.append(getattr(args, "gpu_note", ""))
+    out.append(getattr(args, "card_note", ""))
     out += group_warnings(model, args)
     if "⚠" in price_src:
         out.append(f"Prices are a static list, not {args.region}'s: --refresh-prices with AWS credentials.")

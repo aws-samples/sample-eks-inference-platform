@@ -21,7 +21,14 @@ AUTO_MAX_MODEL_LEN = -1
 SIZING_SEQ = 8192
 MIN_SEQ = 256                       # a prompt and an answer; vLLM refuses 0 and negatives
 GPU_MEMORY_UTILIZATION = 0.9        # what the serving kinds pass to vLLM
-OVERHEAD = 1.15                     # weights + framework, CUDA graphs, fragmentation (vram.py's pad)
+# vLLM's own memory on each GPU beside the weights and the KV cache: CUDA
+# context, activations, CUDA graphs. Measured (benchmarks, us-west-2,
+# 2026-12-05/06, without speculative decoding): 4.5 GiB (Qwen3-30B-A3B and
+# gpt-oss-120b on H100), 5.0 (Llama-3.3-70B, TP8 H100), 5.1 (Ergo, B300).
+# Until 2026-12-19 15 % of the weights: Matilda-Quokka-40B (73 GiB on one
+# 96 GB GPU) got 28,900 tokens of context for about 110,000. vram.py keeps
+# its 15 % pad for whether the model fits at all.
+ENGINE_OVERHEAD_GIB = 5.0
 
 
 def resolve(seq: int | None, window: int, rope_scaled: bool) -> tuple[int, int, str]:
@@ -55,13 +62,13 @@ def kv_replication(model, tp: int) -> float:
 
 
 def kv_capacity_tokens(model, kv_q: str, total_vram_gb: float, *, weights_gb: float, engines: int = 1,
-                       tp: int = 1) -> int:
+                       tp: int = 1, gpus: int = 1) -> int:
     """Tokens of KV cache one engine holds for one sequence: the GPU memory vLLM
-    may use, less the weights and their overhead, shared among `engines`
+    may use on its `gpus` GPUs, less the weights and ENGINE_OVERHEAD_GIB per GPU, shared among `engines`
     data-parallel engines of `tp` tensor-parallel GPUs each (kv_replication).
     Sliding-window layers hold at most their window."""
     from .vram import kv_bytes
-    free = ((total_vram_gb * GPU_MEMORY_UTILIZATION - weights_gb * OVERHEAD) * 1024 ** 3 / max(1, engines)
+    free = ((total_vram_gb * GPU_MEMORY_UTILIZATION - weights_gb - ENGINE_OVERHEAD_GIB * max(1, gpus)) * 1024 ** 3 / max(1, engines)
             / kv_replication(model, tp))
     if free <= 0:
         return 0

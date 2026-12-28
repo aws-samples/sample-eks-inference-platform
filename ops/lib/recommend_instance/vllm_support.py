@@ -88,11 +88,15 @@ def unsupported_reason(model, image: str) -> str:
             f"GPU node forever.")
 
 
-def explain(model_id: str, reason: str) -> str:
-    """The message new-model stops with: what happened and the ways out."""
+def explain(model_id: str, reason: str, card_image: str = "") -> str:
+    """The message new-model stops with: what happened and the ways out
+    (`card_image`: the vLLM image the model card runs it with, card.py)."""
+    card = ((f"    - the model card runs it with {card_image}: --vllm-image {card_image} (read from the card: "
+             f"check it);",) if card_image else ())
     return "\n".join((
         f"error: {reason}",
         "  The model is newer than the platform's vLLM release. Either:",
+        *card,
         "    - serve it from an image that supports it: --vllm-image IMAGE. The model's authors often publish one",
         "      with the model (e.g. vllm/vllm-openai:<model-family>; see the model card), or use the latest",
         "      vLLM build, vllm/vllm-openai:nightly;",

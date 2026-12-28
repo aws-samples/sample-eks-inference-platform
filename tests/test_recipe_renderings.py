@@ -126,7 +126,8 @@ class TestNewModel:
         # the pick runs the recipe's engine (1 GPU) on a type it does not
         # document: a fact on the Serving row, not a warning
         assert "Qwen3-8B's recipe, documented for H100" in text and "no documented layout" not in text
-        assert "gpuNames" not in _manifest(out)["spec"]
+        names = _manifest(out)["spec"]["gpuNames"]   # the 1-GPU types that run it (test_manifest_gpu_list.py)
+        assert "h100" not in names
 
     def test_an_engine_the_recipe_does_not_document_is_a_warning(self, site, new_model):
         site({f"/{MID}.json": doc(), f"/{MID}/hw/h100.json": rendering("h100", tp=2)})

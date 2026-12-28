@@ -111,6 +111,10 @@ def _no_recipe_site_or_vllm_registry(monkeypatch):
     # The draft model's size, which new-model reads from Hugging Face.
     from recommend_instance import model
     monkeypatch.setattr(model, "_http_get_json", _hugging_face_fixture)
+    # Text files (the chat template, the model card): unreadable.
+    monkeypatch.setattr(model, "_http_get_text", lambda *a, **k: None)
+    from recommend_instance import card
+    monkeypatch.setattr(card, "_http_get_text", lambda *a, **k: None)
     vllm_recipes.clear_cache()
     vllm_support.clear_cache()
     yield

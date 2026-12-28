@@ -139,3 +139,25 @@ def test_the_serving_kinds_accept_auto():
         rgd = yaml.safe_load((ROOT / f"platform/config/kro/{name}.yaml").read_text(encoding="utf-8"))
         field = rgd["spec"]["schema"]["spec"]["maxModelLen"]
         assert field.startswith("integer") and "minimum" not in field, (name, field)
+
+
+class TestEngineOverhead:
+    """vLLM's own memory beside the weights is a few GiB per GPU, not a share of
+    the weights. Measured (benchmarks, us-west-2, 2026-12-05/06; gpu_memory_utilization
+    0.9 x memory - weights - KV cache, per GPU, without speculative decoding):
+    Qwen3-30B-A3B on H100 4.5 GiB, gpt-oss-120b on H100 4.5, Llama-3.3-70B TP8
+    on H100 5.0, Ergo on B300 5.1. 15 % of the weights gave Matilda-Quokka-40B
+    (73 GiB of weights, 96 KiB of KV per token) 28,900 tokens on one 96 GB GPU."""
+
+    def test_a_large_model_keeps_its_context(self):
+        m = qwen()
+        per_token = context.kv_capacity_tokens(m, "fp16", 1000, weights_gb=0)
+        free_gib = 96 * context.GPU_MEMORY_UTILIZATION - 72.83 - context.ENGINE_OVERHEAD_GIB
+        held = context.kv_capacity_tokens(m, "fp16", 96, weights_gb=72.83, gpus=1)
+        expected = per_token * free_gib / (1000 * context.GPU_MEMORY_UTILIZATION - context.ENGINE_OVERHEAD_GIB)
+        assert held == pytest.approx(expected, rel=0.01)
+
+    def test_each_gpu_pays_its_own(self):
+        one = context.kv_capacity_tokens(qwen(), "fp16", 8 * 80, weights_gb=16, gpus=1)
+        eight = context.kv_capacity_tokens(qwen(), "fp16", 8 * 80, weights_gb=16, gpus=8)
+        assert eight < one

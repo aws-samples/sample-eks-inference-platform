@@ -244,7 +244,8 @@ def summary_line(parts: list[str], warnings: int, C: type) -> str:
     return f"{C.DIM}Summary:{C.RESET} " + dot.join(shown)
 
 
-def placement_note(kind: str, instance: str, pinned: bool, nodes: int = 1) -> str:
+def placement_note(kind: str, instance: str, pinned: bool, nodes: int = 1, gpus: tuple[str, ...] = (),
+                   max_gpus: int = 0) -> str:
     """Whether the deploy launches the instance type the recommendation
     names: pinned (--instance-type on a VLLMEndpoint, or a group of nodes,
     whose manifest always names its type), or not, and then how to pin it."""
@@ -255,6 +256,11 @@ def placement_note(kind: str, instance: str, pinned: bool, nodes: int = 1) -> st
                 f"the group are that type.")
     if pinned:
         return f"The deploy pins {instance} (--instance-type): the manifest names it (instanceType)."
+    if gpus:
+        return (f"The deploy does not pin {instance}: Karpenter launches the cheapest available node with one of "
+                f"the GPU types the manifest runs on as written ({', '.join(gpus)}), {instance} when it has "
+                f"capacity" + (f"; --max-price: no node with more than {max_gpus} GPU{'s' if max_gpus > 1 else ''}"
+                               if max_gpus else "") + ".")
     how = ("the llm-d tiers cannot pin one" if kind in ("LLMDEndpoint", "LLMDDisaggEndpoint")
            else f"to pin it, add --instance-type {instance} to the --deploy command")
     return (f"The deploy does not pin {instance}: Karpenter launches a node that meets the manifest's GPU "
@@ -294,8 +300,10 @@ def ending(summary: str, command: str, args, C: type, manifest: tuple[str, str] 
 
 
 def recipe_words(recipe, model_id: str) -> str:
-    """"Ergo's recipe": the recipe a model is served with, in words."""
-    return f"{model_id.split('/')[-1]}'s recipe" if recipe is not None else ""
+    """"Ergo's recipe": the recipe a model is served with, in words (a
+    fine-tune's: its base model's, vllm_recipes.page_of)."""
+    from .vllm_recipes import page_of
+    return f"{page_of(model_id).split('/')[-1]}'s recipe" if recipe is not None else ""
 
 
 def documented_gpus(recipe) -> str:

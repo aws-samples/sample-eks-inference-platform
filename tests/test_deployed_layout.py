@@ -200,7 +200,9 @@ class TestUsersAtOnce:
         assert "(max" not in out and "each for up to" not in out
 
     def test_a_fleet_is_sized_on_the_cap(self, new_model):
-        d = json.loads(new_model(["--json", "--users", "200"], ergo()))
+        # On B300, the recipe's GPU here (no H200 page): unpinned, one B200 at
+        # $114/h now beats four B300 at $570/h (choice._pins_own_gpus).
+        d = json.loads(new_model(["--json", "--users", "200", "--instance-type", "p6-b300.48xlarge"], ergo()))
         s = d["scaling"]["recommended"]
         assert s["max_concurrency_per_instance"] <= s["max_concurrent_seqs"] == 64
         assert s["replicas"] * s["effective_capacity_per_inst"] >= 200

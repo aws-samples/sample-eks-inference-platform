@@ -53,9 +53,26 @@ def num_layers(cfg: dict) -> int:
     return _int(cfg, "num_hidden_layers", "n_layer", "num_layers")
 
 
+# The keys vLLM reads the context window from, in its order (v0.33.0,
+# model_arch_config_convertor.derive_max_model_len_and_key).
+_WINDOW_KEYS = ("max_position_embeddings", "n_positions", "max_seq_len", "seq_length", "model_max_length",
+                "max_target_positions", "max_sequence_length", "max_seq_length", "seq_len")
+
+
+# A model_max_length above this is a "no limit" placeholder (transformers
+# writes int(1e30)), not a window.
+MAX_STATED_WINDOW = 100_000_000
+
+
 def context_window(cfg: dict) -> int:
-    """The model's own context window (GPT-2 era configs: n_positions)."""
-    return _int(cfg, "max_position_embeddings", "n_positions", "max_sequence_length", default=4096)
+    """The model's context window as vLLM derives it: the smallest of the keys
+    above, then model_max_length when the config sets it (Command-R, Inkling).
+    4096 when none is stated."""
+    found = [v for v in (_int(cfg, k) for k in _WINDOW_KEYS) if v]
+    stated = _int(cfg, "model_max_length")
+    if stated and stated <= MAX_STATED_WINDOW:
+        return stated
+    return min(found) if found else 4096
 
 
 def attention(cfg: dict) -> Attention:
@@ -104,13 +121,19 @@ def moe(cfg: dict, params: int) -> Moe:
     active = _int(cfg, "num_experts_per_tok", "experts_per_token", "num_experts_per_token", "moe_k")
     if experts <= 1 or active <= 0 or params <= 0:
         return Moe(0, 0, 0, params)
-    hidden = _int(cfg, "hidden_size", "n_embd")
+    # Experts that work at a smaller width than the model's (a latent
+    # projection around them: Nemotron 3, NemoChonk) hold latent x inter each.
+    hidden = _int(cfg, "moe_latent_size", "hidden_size", "n_embd")
     inter = _int(cfg, "moe_intermediate_size", "intermediate_size")
-    moe_layers = num_layers(cfg) - _int(cfg, "first_k_dense_replace")      # DeepSeek: first k dense
-    moe_layers -= len(cfg.get("mlp_only_layers") or ())                     # Qwen-MoE
-    step = _int(cfg, "decoder_sparse_step", default=1)
-    if step > 1:
-        moe_layers //= step
+    pattern = cfg.get("hybrid_override_pattern")
+    if isinstance(pattern, str) and "E" in pattern:                        # Nemotron-H/NemoChonk: 'E' MoE
+        moe_layers = pattern.count("E")
+    else:
+        moe_layers = num_layers(cfg) - _int(cfg, "first_k_dense_replace")  # DeepSeek: first k dense
+        moe_layers -= len(cfg.get("mlp_only_layers") or ())                 # Qwen-MoE
+        step = _int(cfg, "decoder_sparse_step", default=1)
+        if step > 1:
+            moe_layers //= step
     if not (hidden and inter and moe_layers > 0):
         return Moe(experts, active, 0, 0)            # unknown sizes: the caller's estimate stands
     # Gated experts (SwiGLU) hold three matrices, plain ones (Ergo's ReLU^2) two:
@@ -122,13 +145,25 @@ def moe(cfg: dict, params: int) -> Moe:
     return Moe(experts, active, expert_params, int(params - expert_params * (1 - active / experts)))
 
 
-_NAMED_ACTIVE = re.compile(r"\d+(?:\.\d+)?B-A(\d+(?:\.\d+)?)B(?:\b|-|$)", re.I)
+_NAMED_ACTIVE = re.compile(r"\d+(?:\.\d+)?[BT]-A(\d+(?:\.\d+)?)B(?:\b|-|$)", re.I)   # 35B-A3B, 1T-A52B
 
 
 def named_active_params(model_id: str) -> float:
     """Active parameters an MoE's name states ("...-35B-A3B" -> 3e9), else 0."""
     m = _NAMED_ACTIVE.search(model_id.split("/")[-1])
     return float(m.group(1)) * 1e9 if m else 0.0
+
+
+_NAMED_TOTAL = re.compile(r"(?:^|-)(\d+(?:\.\d+)?)([BT])(?=-|$)", re.I)
+
+
+def named_total_params(model_id: str) -> float:
+    """Total parameters a name states ("...-422B-A24B" -> 422e9, "...-1T-..." ->
+    1e12), else 0. For a checkpoint Hugging Face counts no parameters of."""
+    m = _NAMED_TOTAL.search(model_id.split("/")[-1])
+    if not m:
+        return 0.0
+    return float(m.group(1)) * (1e12 if m.group(2).upper() == "T" else 1e9)
 
 
 def reconcile_active(computed: float, named: float) -> float:

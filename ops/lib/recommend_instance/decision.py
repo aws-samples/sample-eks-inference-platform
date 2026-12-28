@@ -71,7 +71,7 @@ def context_tokens(model, vram, opt, args) -> int:
     lay = opt.layout
     weights = weights_per_gpu_gb(vram.weights_gb, model, lay, opt.expert_parallel) * opt.total_gpus
     return kv_capacity_tokens(model, lay.kv_quant, opt.total_gpus * opt.instance.vram_gb,
-                              weights_gb=weights, engines=max(1, lay.dp), tp=lay.tp)
+                              weights_gb=weights, engines=max(1, lay.dp), tp=lay.tp, gpus=opt.total_gpus)
 
 
 def context_text(model, vram, opt, args) -> str:

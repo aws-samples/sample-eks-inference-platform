@@ -21,8 +21,10 @@ and the output showed alternatives for one of them):
    for (closeness), the speed for one user and at the load, the price, and
    what makes it hard to get (several nodes, a Capacity Block).
 4. The pick (choose). A recipe with its own vLLM image ties the model to the
-   hardware its kernels were built for (pins_hardware): the closest GPUs come
-   first. Then one node before a group, a group that runs the recipe's own
+   hardware its kernels were built for (pins_hardware): its own GPUs come
+   first, then those with their compute capability, unless the own GPUs cost
+   far more (_pins_own_gpus: a model one H100 holds is not put on 8 x H200).
+   Then one node before a group, a group that runs the recipe's own
    multi-node layout before one that does not, and the cheapest at a usable
    speed. A recipe on the platform's image keeps the cheapest usable choice;
    closeness is only shown.
@@ -187,8 +189,27 @@ def _follows(model, recipe, group, follows_recipe) -> bool:
     return follows_recipe(model, group)
 
 
-def _rank(c: Candidate, pins: bool) -> tuple:
-    return (*c.blocked, c.closeness if pins and c.closeness is not None else 0)
+def _rank(c: Candidate, pins: bool, own_first: bool = True) -> tuple:
+    """A pinning recipe: its own GPUs first, then those with their compute
+    capability (the same kernels), then the rest. `own_first` False: the first
+    two alike (see _pins_own_gpus)."""
+    if not pins or c.closeness is None:
+        return (*c.blocked, 0)
+    level = c.closeness if own_first or c.closeness != RECIPE_GPU else RECIPE_ARCHITECTURE
+    return (*c.blocked, level)
+
+
+def _pins_own_gpus(cands: list[Candidate]) -> bool:
+    """Whether the recipe's own GPUs keep first place: yes, unless the cheapest
+    of them that is usable costs more than MAX_FLOOR_PREMIUM times a usable
+    one with their compute capability. EC2 sells H200 only as 8 GPUs: ZAYA1.5-8B
+    and NemoChonk-Nano, which one H100 holds, were put on 8 x H200 ($63/h
+    against $6.88/h; until 2026-12-19)."""
+    def cheapest(level):
+        return min((c.price_usd_h for c in cands if c.closeness == level and c.usable and not any(c.blocked)),
+                   default=None)
+    own, near = cheapest(RECIPE_GPU), cheapest(RECIPE_ARCHITECTURE)
+    return own is None or near is None or own <= near * MAX_FLOOR_PREMIUM
 
 
 def choose(cands: list[Candidate], *, pins: bool) -> Candidate | None:
@@ -199,8 +220,9 @@ def choose(cands: list[Candidate], *, pins: bool) -> Candidate | None:
     the recipe's multi-node layout first), the cheapest; else the cheapest."""
     if not cands:
         return None
-    best = min(_rank(c, pins) for c in cands)
-    pool = sorted((c for c in cands if _rank(c, pins) == best), key=lambda c: (c.price_usd_h, c.gpus))
+    own_first = _pins_own_gpus(cands)
+    best = min(_rank(c, pins, own_first) for c in cands)
+    pool = sorted((c for c in cands if _rank(c, pins, own_first) == best), key=lambda c: (c.price_usd_h, c.gpus))
     nodes = [c for c in pool if c.group is None]
     groups = sorted((c for c in pool if c.group is not None), key=lambda c: (not c.follows_recipe, c.price_usd_h))
     usable = [c for c in nodes if c.usable]
@@ -258,17 +280,24 @@ def alternatives(cands: list[Candidate], pick: Candidate, *, pins: bool, limit: 
     return sorted((c for c in rows if id(c) in kept or not beaten(c)), key=lambda c: c.price_usd_h)
 
 
-def recipe_gpu_warning(model, recipe, pick: Candidate, region: str) -> str:
+def recipe_gpu_warning(model, recipe, pick: Candidate, region: str, manifest_gpus: tuple[str, ...] = ()) -> str:
     """When the recipe pins the hardware and the pick is not one of its GPUs:
     which GPUs the recipe lists, whether the region offers them (another
     region may: availability varies; no region is named), and how close the
-    pick is."""
+    pick is. When a recipe GPU is among the manifest's GPU types
+    (gpu_list.py), the pick is there because it costs less: said so."""
     if not pins_hardware(recipe) or pick.closeness in (None, RECIPE_GPU):
         return ""
     listed = recipe_gpus(recipe) or tuple(recipe.layouts)
     if not listed:
         return ""
     names = _and([g.split()[0] for g in listed])
+    from .recipes import gpu_name
+    also = [g.split()[0] for g in listed if gpu_name(g) in manifest_gpus]
+    if also:
+        gpu = pick.instance.gpu.split()[0]
+        return (f"{gpu} costs less here than the recipe's {_and(also)} and runs the same manifest: Karpenter "
+                f"launches it first. Its settings are the recipe's, not tuned for {gpu}.")
     if any(region_offers(i) for i in INSTANCES if i.gpu in listed):
         where = "none of them fits here as asked"
     else:
@@ -278,7 +307,8 @@ def recipe_gpu_warning(model, recipe, pick: Candidate, region: str) -> str:
     same = [g.split()[0] for g in listed if _CAPABILITY.get(g) == _CAPABILITY.get(pick.instance.gpu)]
     how = (f"{gpu} has the same GPU architecture as the recipe's {same[0]}" if same
            else f"{gpu} is not a GPU the recipe was written for")
-    return (f"{model.model_id.split('/')[-1]}'s recipe was published for {names}; {where}. {how}: its settings "
+    from .vllm_recipes import page_of
+    return (f"{page_of(model.model_id).split('/')[-1]}'s recipe was published for {names}; {where}. {how}: its settings "
             f"may need changes on this GPU.")
 
 

@@ -120,7 +120,33 @@ _DISAGG_CACHE: dict[tuple[str, str], tuple[Disaggregated | None, str]] = {}
 _MULTI_CACHE: dict[tuple[str, str, str], tuple[MultiNodeRecipe | None, str]] = {}
 
 
+# A model without a recipe of its own -> the base model whose recipe it uses
+# (model.recipe_base: the card's base_model, same architecture and shape).
+_BASES: dict[str, str] = {}
+# Not inherited: the fine-tune's own repo is the code --trust-remote-code would
+# run (not the base model's), and a draft's acceptance was measured on the base.
+# --quantization: vLLM reads it from the checkpoint, and a quantized fine-tune's is not its base model's.
+_NOT_INHERITED = frozenset({"--trust-remote-code", _SPECULATIVE, "--quantization", "-q"})
+
+
+def register_base(model_id: str, base_id: str) -> None:
+    """Use `base_id`'s recipe for `model_id` when the site has none for it."""
+    if base_id and base_id != model_id:
+        _BASES[model_id] = base_id
+
+
+def page_of(model_id: str) -> str:
+    """The model whose recipe `model_id` is served with: itself, or after
+    _read found none of its own, its base model."""
+    return _INHERITED.get(model_id, model_id)
+
+
+_INHERITED: dict[str, str] = {}
+
+
 def clear_cache() -> None:
+    _BASES.clear()
+    _INHERITED.clear()
     _CACHE.clear()
     _UNCHECKED.clear()
     _DISAGG_CACHE.clear()
@@ -164,12 +190,19 @@ def lookup_note(model_id: str) -> str:
 def _read(model_id: str, architecture: str) -> tuple[Recipe | None, str]:
     try:
         doc = _fetch(f"{SITE}/{model_id}.json")
+        if doc is None and model_id in _BASES:
+            doc = _fetch(f"{SITE}/{_BASES[model_id]}.json")
+            if doc is not None:
+                _INHERITED[model_id] = _BASES[model_id]
     except RecipeUnavailable as e:
         return None, f"could not reach recipes.vllm.ai ({e}): no recipe applied"
     if doc is None:
         return None, ""
+    page = page_of(model_id)
     try:
-        recipe = from_json(doc, model_id, architecture, _renderings(doc, model_id))
+        recipe = from_json(doc, page, architecture, _renderings(doc, page))
+        if page != model_id:
+            recipe = _inherited(recipe, model_id, page)
     except UntrustedRecipe as e:
         return None, f"the recipe for {model_id} on recipes.vllm.ai is not used: {e}. no recipe applied"
     except (KeyError, TypeError, ValueError, AttributeError) as e:
@@ -178,6 +211,30 @@ def _read(model_id: str, architecture: str) -> tuple[Recipe | None, str]:
     _UNCHECKED[model_id] = base
     from . import image_check
     return image_check.checked(base), ""
+
+
+def _without_inherited(tokens: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(t for g in _flag_groups(tokens) if g[0].partition("=")[0] not in _NOT_INHERITED for t in g)
+
+
+def _inherited(recipe: Recipe, model_id: str, base: str) -> Recipe:
+    """`base`'s recipe as `model_id` uses it: without _NOT_INHERITED, and saying so."""
+    dropped = sorted({g[0] for toks in (recipe.extra_args, *(lay.extra_args for lay in recipe.layouts.values()),
+                                         *recipe.gpu_args.values())
+                      for g in _flag_groups(toks) if g[0].partition("=")[0] == "--trust-remote-code"})
+    note = (f"{model_id} has no recipe of its own: {base}'s recipe is used (its model card's base_model, the "
+            f"same architecture and shape). Check that it fits.")
+    if dropped:
+        note += (f" {base}'s recipe runs it with --trust-remote-code; the code would be {model_id}'s own: "
+                 f"add --extra-arg --trust-remote-code after reading it.")
+    return replace(recipe,
+                   source=f"{SITE}/{base} (base model of {model_id})",
+                   extra_args=_without_inherited(recipe.extra_args),
+                   layouts={g: replace(lay, extra_args=_without_inherited(lay.extra_args))
+                            for g, lay in recipe.layouts.items()},
+                   gpu_args={g: _without_inherited(a) for g, a in recipe.gpu_args.items()},
+                   speculative=(),
+                   warnings=(*recipe.warnings, note))
 
 
 def for_image(model_id: str, image: str) -> Recipe | None:
@@ -300,6 +357,16 @@ def _image(model: dict) -> str:
     return ref
 
 
+def _feature_args(feat) -> object:
+    """A feature's arguments: its own, or its default mode's (ZAYA1.5's
+    spec_decoding has modes, default single_forward, and no args of its own)."""
+    feat = feat if isinstance(feat, dict) else {}
+    if "args" in feat or not isinstance(feat.get("modes"), dict):
+        return feat.get("args")
+    mode = feat["modes"].get(feat.get("default_mode"))
+    return mode.get("args") if isinstance(mode, dict) else None
+
+
 def _features(doc: dict) -> tuple[str, str, tuple[str, ...], list[str], tuple[str, ...]]:
     """(tool-call parser, reasoning parser, other default-on flags, notes,
     speculative decoding flags).
@@ -315,7 +382,7 @@ def _features(doc: dict) -> tuple[str, str, tuple[str, ...], list[str], tuple[st
     spec: tuple[str, ...] = ()
     notes: list[str] = []
     for name, feat in features.items():
-        args = _strs((feat or {}).get("args"), f"features.{name}.args")
+        args = _strs(_feature_args(feat), f"features.{name}.args")
         if _SPECULATIVE in args:
             try:
                 spec = speculative.checked(args)
@@ -603,7 +670,11 @@ def lookup_disaggregated(model_id: str, gpu: str, default_hardware: str = "") ->
 
 
 def _args_for_image(model_id: str, tokens: tuple[str, ...]) -> tuple[str, ...]:
-    """A rendering's arguments without the options the model's image rejects (image_check)."""
+    """A rendering's arguments without the options the model's image rejects
+    (image_check), and for a model using its base model's recipe without
+    _NOT_INHERITED."""
+    if page_of(model_id) != model_id:
+        tokens = _without_inherited(tokens)
     recipe = _CACHE.get(model_id, (None, ""))[0]
     if recipe is None or not recipe.image:
         return tokens
@@ -634,11 +705,11 @@ def lookup_disaggregated_note(model_id: str, gpu: str) -> str:
 
 def _read_disaggregated(model_id: str, gpu: str, default_hardware: str) -> tuple[Disaggregated | None, str]:
     hw = CATALOG_HARDWARE[gpu]
-    legacy = f"{SITE}/{model_id}/strategies/pd_cluster.json"
+    legacy = f"{SITE}/{page_of(model_id)}/strategies/pd_cluster.json"
     if hw == default_hardware:
         source, url = legacy, legacy
     else:
-        source = f"{SITE}/{model_id}/hw/{hw}/strategies/pd_cluster.json"
+        source = f"{SITE}/{page_of(model_id)}/hw/{hw}/strategies/pd_cluster.json"
         url = source
     try:
         doc = _fetch(url)
@@ -715,11 +786,11 @@ def lookup_multi_node_note(model_id: str, gpu: str, nodes: int = 2, strategy: st
 def _read_multi_node(model_id: str, gpu: str, nodes: int, default_hardware: str,
                      strategy: str) -> tuple[MultiNodeRecipe | None, str]:
     hw = CATALOG_HARDWARE[gpu]
-    legacy = f"{SITE}/{model_id}/strategies/{strategy}.json"
+    legacy = f"{SITE}/{page_of(model_id)}/strategies/{strategy}.json"
     if hw == default_hardware:
         source, url = legacy, legacy
     else:
-        source = f"{SITE}/{model_id}/hw/{hw}/strategies/{strategy}.json"
+        source = f"{SITE}/{page_of(model_id)}/hw/{hw}/strategies/{strategy}.json"
         url = source
     try:
         doc = _fetch(url)
@@ -778,7 +849,7 @@ _HW_CACHE: dict[str, dict] = {}
 def _hw_doc(model_id: str, hw: str) -> dict:
     """The site's resolved command for `hw` (/<model>/hw/<hw>.json), read once;
     {} when it has none or cannot be reached."""
-    url = f"{SITE}/{model_id}/hw/{hw}.json"
+    url = f"{SITE}/{page_of(model_id)}/hw/{hw}.json"
     if url not in _HW_CACHE:
         try:
             _HW_CACHE[url] = _fetch(url) or {}

@@ -19,6 +19,7 @@ from . import cpu, speculative
 from .context import AUTO_MAX_MODEL_LEN
 from .recipes import (EXPERT_PARALLEL_FLAG, REASONING_PARSER_FLAG, Disaggregated, Layout, flag_names,
                       gpu_name, layout_extra_args, recipe_env, recipe_extra_args, recipe_for)
+from .parsers import resolve as resolve_parsers, tool_call_parser_for  # noqa: F401  (re-exported)
 from .paths import KIND_DIR, is_valid_hf_model_id, is_valid_model_name
 from .recommend import Option, find_options
 from .scaling import ScalingRecommendation, compute_scaling
@@ -416,7 +417,8 @@ def print_human(
     out += ["", sp.summary_line([pick_name, short_cost(banner_opt, kind, args, fleet),
                                  short_speed(banner_opt, vram, args, kind, fleet)], len(warned), C)]
     placement = sp.placement_note(kind, banner_opt.instance.name, bool(getattr(args, "instance_type", None))
-                                  and kind == "VLLMEndpoint")
+                                  and kind == "VLLMEndpoint", gpus=getattr(args, "manifest_gpus", ()),
+                                  max_gpus=getattr(args, "manifest_max_node_gpus", 0))
     if not getattr(args, "deploy", False):
         out += [""] + sp.manifest_block(yaml_path, yaml_body, C)
         out += [""] + sp.next_lines(_deploy_command(args, model.model_id), C, manifest_shown=True, verbose_hint="",
@@ -699,6 +701,13 @@ ROUTING_EFFICIENCY = {"prefix": 0.75, "throughput": 0.90, "latency": 0.85, "bala
 COLD_START_NODE_S, COLD_START_IMAGE_S, COLD_START_ENGINE_S = 120, 180, 210
 STREAM_GIB_S, DOWNLOAD_GIB_S = 0.85, 0.15
 COLD_START_MIN_S, COLD_START_MAX_S = 600, 900
+# Host memory each data-parallel engine beyond the first adds to workerMemory:
+# its own GPU worker, engine core and API server (1.6-9 GiB resident each) and
+# shared memory. Measured on bench, 2026-12-19: NemoChonk-Nano (59 GiB of
+# weights) as DP8 on p5en.48xlarge peaked at 144 GiB (50.7 anon, 34.2 shmem,
+# the rest page cache); weights + 4 (63 Gi) was OOMKilled while starting.
+DP_ENGINE_HOST_GIB = 12
+
 SCALE_TO_ZERO_MIN_S = 600   # the LLMDEndpoint default idle time before the last replica stops
 
 
@@ -772,49 +781,6 @@ def resolve_kind(tier: str, args, scaling) -> str:
     --tier llm-d is LLMDEndpoint (also for a long-context fleet), and
     --tier llm-d-disagg is LLMDDisaggEndpoint."""
     return TIER_KIND[tier]
-
-
-# HuggingFace architecture (config.json `architectures[0]`) -> vLLM
-# `--tool-call-parser` id. The names are the ones vLLM registers and are
-# version-specific: re-check them when the platform's vllmImage changes. Ordered
-# most-specific first (llama4 before llama, gemma4 before gemma). Only high-confidence,
-# tool-capable families are listed; anything else returns "" so the model
-# deploys chat-only — the operator can still set toolCallParser by hand. This is
-# the ONE place that knows the mapping, and the choice is written into the
-# generated manifest: visible in the preview, versioned in git, overridable.
-_ARCH_TOOL_PARSERS: list[tuple[str, str]] = [
-    ("gemma4", "gemma4"),
-    ("llama4", "llama4_pythonic"),
-    ("qwen3", "hermes"),
-    ("qwen2", "hermes"),
-    ("mistral", "mistral"),
-    ("mixtral", "mistral"),
-    ("granite", "granite"),
-    ("llama", "llama3_json"),
-]
-
-
-# Tokens a parser cannot start without (vLLM v0.33.0): Llama3JsonToolParser
-# raises at startup when the tokenizer has no '<|python_tag|>', and many
-# Llama-architecture models (SmolLM2, TinyLlama, ...) use another tokenizer.
-# The other parsers above start without their tokens.
-_PARSER_REQUIRED_TOKENS: dict[str, tuple[str, ...]] = {"llama3_json": ("<|python_tag|>",)}
-
-
-def tool_call_parser_for(architecture: str, special_tokens: tuple[str, ...] | None = None) -> str:
-    """Best-effort vLLM tool-call parser for a model architecture, or "" if none
-    is known (deploy chat-only). Prefix match on the lowercased architecture,
-    most specific first. With the tokenizer's special tokens known, a parser
-    whose required tokens are missing is not chosen (vLLM would not start);
-    unknown tokens (None) keep the parser."""
-    a = (architecture or "").lower()
-    for prefix, parser in _ARCH_TOOL_PARSERS:
-        if a.startswith(prefix):
-            needs = _PARSER_REQUIRED_TOKENS.get(parser, ())
-            if special_tokens is not None and any(t not in special_tokens for t in needs):
-                return ""
-            return parser
-    return ""
 
 
 # vLLM parser ids are simple tokens (e.g. hermes, qwen3, deepseek_r1,
@@ -900,6 +866,15 @@ def _yaml_scalar(v: str) -> str:
     if "\n" in v or "\r" in v:
         sys.exit(f"error: --extra-arg value must not contain newlines: {v!r}")
     return json.dumps(v)
+
+
+def _format_flags(model, args, given: list[str]) -> list[str]:
+    """The flags that make vLLM read a checkpoint in Mistral's own format
+    (params.json), unless given already (by the user or the recipe)."""
+    if getattr(model, "checkpoint_format", "") != "mistral":
+        return []
+    from . import mistral_params
+    return mistral_params.serve_flags(flag_names(given), bool(getattr(args, "stream_from_cache", False)))
 
 
 def _expand_extra_args(raw: list) -> list[str]:
@@ -1083,6 +1058,9 @@ def build_endpoint_yaml(
     chosen = getattr(best, "instance", None)
     if chosen is not None:
         min_vram_gib = min(min_vram_gib, int(chosen.vram_gb))
+    # Every GPU type gpuNames lists must pass the floor (gpu_list.py).
+    if getattr(args, "manifest_gpus", ()) and getattr(args, "manifest_gpu_vram_gb", None):
+        min_vram_gib = min(min_vram_gib, int(args.manifest_gpu_vram_gb))
     worker_mem_gib = max(8, math.ceil(vram.weights_gb + 4))
 
     # Replica sizing — same math for every kind.
@@ -1120,7 +1098,10 @@ def build_endpoint_yaml(
         disagg, roles = require_disaggregated(model, recipe, best, args)
     else:
         disagg, roles = None, {}
-    if deployed.tp > 1:
+    # The serving kinds read a missing tensorParallelSize as gpuCount: a
+    # data-parallel-only layout (DP8, one engine per GPU) must say TP 1, or
+    # vLLM starts TP8 x DP8 on 8 GPUs (tests/test_data_parallel_only.py).
+    if deployed.tp > 1 or deployed.dp > 1:
         lines.append(f"  tensorParallelSize: {deployed.tp}")
     if deployed.dp > 1:
         lines.append(f"  dataParallelSize: {deployed.dp}" + ("   # from the model's recipe" if layout else ""))
@@ -1151,7 +1132,14 @@ def build_endpoint_yaml(
     # The recipe's flags depend on the GPU type: the manifest keeps Karpenter
     # on the type whose layout it carries (any instance of it, Spot or not).
     chosen_gpu = gpu_name(inst.gpu) if inst is not None else ""
-    if chosen_gpu and chosen_gpu in getattr(args, "gpu_names", ()):
+    listed = getattr(args, "manifest_gpus", ())
+    if listed:
+        lines.append(f"  gpuNames: [{', '.join(listed)}]   # the GPU types this manifest runs on as written; "
+                     f"Karpenter launches the cheapest available")
+        most = getattr(args, "manifest_max_node_gpus", 0)
+        if most:
+            lines.append(f"  maxGpusPerNode: {most}   # from --max-price: no larger node of those types")
+    elif chosen_gpu and chosen_gpu in getattr(args, "gpu_names", ()):
         lines.append(f"  gpuNames: [{chosen_gpu}]   # the GPU type of the recipe's layout; Karpenter picks the instance")
     elif pinned_gpu:
         lines.append(f"  gpuNames: [{pinned_gpu}]   # the GPU type of --instance-type; Karpenter picks the instance")
@@ -1159,7 +1147,10 @@ def build_endpoint_yaml(
     if wm_override:
         lines.append(f'  workerMemory: "{_valid_quantity(wm_override, "--worker-memory")}"   # set via --worker-memory')
     else:
-        lines.append(f'  workerMemory: "{worker_mem_gib}Gi"')
+        extra_engines = max(0, deployed.dp - 1)
+        note = f"   # weights + 4 GiB, and {DP_ENGINE_HOST_GIB} GiB for each of {extra_engines} more engines" \
+            if extra_engines else ""
+        lines.append(f'  workerMemory: "{worker_mem_gib + extra_engines * DP_ENGINE_HOST_GIB}Gi"{note}')
     streams_large = bool(getattr(args, "stream_from_cache", False)) and vram.weights_gb >= STREAM_ADVICE_MIN_GIB
     cpu_line = worker_cpu_line(kind, best.total_gpus, deployed.dp,
                                inst.vcpu if inst is not None else None, args, streams_large=streams_large,
@@ -1252,24 +1243,12 @@ def build_endpoint_yaml(
     # explicitly so it's visible and overridable (delete for chat-only, or change
     # if you pin a different vllmImage). Unknown families emit nothing (chat-only).
     # Pass --tool-call-parser none to force chat-only on an auto-detected family.
-    override = getattr(args, "tool_call_parser", None)
-    if override is not None:
-        override = override.strip()
-        if override.lower() in ("", "none"):
-            parser = ""  # explicit opt-out -> chat-only
-        else:
-            parser = _valid_parser_name(override, "--tool-call-parser")
-        origin = "set via --tool-call-parser"
-    elif recipe and recipe.tool_call_parser:
-        parser = recipe.tool_call_parser
-        origin = "from the model's recipe"
-    else:
-        parser = tool_call_parser_for(model.architecture, getattr(model, "special_tokens", None))
-        origin = f"auto-detected from {model.architecture}"
-    if parser:
-        lines.append(f"  toolCallParser: {parser}   # {origin} — enables tool calling; remove for chat-only")
-    if recipe and recipe.reasoning_parser and REASONING_PARSER_FLAG not in user_flags:
-        lines.append(f"  reasoningParser: {recipe.reasoning_parser}   # from the model's recipe")
+    parsers = resolve_parsers(model, recipe, args)
+    if parsers.tool:
+        lines.append(f"  toolCallParser: {parsers.tool}   # {parsers.tool_origin} — enables tool calling; "
+                     f"remove for chat-only")
+    if parsers.reasoning and REASONING_PARSER_FLAG not in user_flags:
+        lines.append(f"  reasoningParser: {parsers.reasoning}   # {parsers.reasoning_origin}")
 
     # extraArgs: raw --extra-arg tokens appended verbatim to `vllm serve`.
     # JSON-array values are expanded in order; other values stay literal.
@@ -1285,6 +1264,7 @@ def build_endpoint_yaml(
     # role's own rendered flags, so decode-only flags (e.g. FULL_DECODE_ONLY)
     # are not silently applied to prefill, and vice versa.
     extra = [*extra, *([] if roles else recipe_extra_args(recipe, user_flags | emitted, layout, gpu))]
+    extra = [*extra, *_format_flags(model, args, extra)]
     if (not roles and getattr(args, "speculative_on", False)
             and speculative.SPECULATIVE_FLAG not in user_flags):
         extra += list(recipe.speculative)
@@ -1433,10 +1413,10 @@ def _print_serving(model: ModelSpec, vram: VramEstimate, best: Option,
         else:
             print(f"{C.DIM}  tool calling: enabled — --tool-call-parser {ov} (via --tool-call-parser).{C.RESET}")
     elif recipe_for(model.architecture, model.model_id) is None:
-        parser = tool_call_parser_for(model.architecture, getattr(model, "special_tokens", None))
-        if parser:
-            print(f"{C.DIM}  tool calling: enabled — --tool-call-parser {parser} "
-                  f"(auto-detected from {model.architecture}; remove toolCallParser for chat-only).{C.RESET}")
+        parsers = resolve_parsers(model, None, args)
+        if parsers.tool:
+            print(f"{C.DIM}  tool calling: enabled — --tool-call-parser {parsers.tool} "
+                  f"({parsers.tool_origin}; remove toolCallParser for chat-only).{C.RESET}")
     extra = _expand_extra_args(list(getattr(args, "extra_arg", None) or []))
     if extra:
         print(f"{C.DIM}  extraArgs: {' '.join(extra)} (appended to `vllm serve`).{C.RESET}")

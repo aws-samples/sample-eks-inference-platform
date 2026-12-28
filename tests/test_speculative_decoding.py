@@ -187,3 +187,28 @@ def test_the_draft_counts_in_the_gpu_memory():
     base = estimate_vram(m, "mxfp4", "fp16", 8192, 1, 1)
     with_draft = speculative.with_draft(base, 6.05)
     assert with_draft.total_gb == pytest.approx(base.total_gb + 6.05)   # GiB, as the estimate
+
+
+class TestMeasuredMtp:
+    """MTP drafts with the model's own layers (no draft model): its acceptance
+    is the model's. Measured on bench (2026-12-19, vLLM's spec_decode counters,
+    3 drafted): NemoChonk-Nano 0.77, NemoChonk-Flash 1.26; the default
+    assumed 1.5, and Nano's estimate came out 2.3x the measured speed."""
+
+    @staticmethod
+    def _mtp(page: str):
+        from recommend_instance import recipes
+        return recipes.Recipe(architecture="NemoChonkForCausalLM", source=f"https://recipes.vllm.ai/{page}",
+                              checked="", speculative=("--speculative-config",
+                                                       '{"method":"mtp","num_speculative_tokens":3}'))
+
+    def test_the_models_own_measurement(self):
+        from recommend_instance import speculative as sp
+        assert sp.accepted(self._mtp("mistralai/NemoChonk-Nano-95B-A7B-Preview")) == 0.77
+        assert sp.accepted(self._mtp("mistralai/NemoChonk-Flash-422B-A24B-Preview")) == 1.26
+        assert sp.is_measured(self._mtp("mistralai/NemoChonk-Nano-95B-A7B-Preview"))
+
+    def test_another_models_mtp_keeps_the_default(self):
+        from recommend_instance import speculative as sp
+        r = self._mtp("org/other")
+        assert sp.accepted(r) == sp.ACCEPTED_DEFAULT and not sp.is_measured(r)

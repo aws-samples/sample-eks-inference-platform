@@ -1,0 +1,91 @@
+{
+ "dim": 6144,
+ "dsa": {
+  "fp8_indexer": true,
+  "fp8_kv_cache": true,
+  "head_dim": 128,
+  "match_nope": true,
+  "n_heads": 32,
+  "norm_eps": 1e-06,
+  "rope_head_dim": 64,
+  "sharing": "full,full,full,full,full,full,full,full,full,full,full,full,full,full,full,full,full,shared,shared,full,full,shared,shared,full,full,shared,shared,full,full,shared,shared,full,full,shared,shared,full,full,shared,shared,full,full,shared,shared,full,full,shared,shared,full,full,shared,shared,full,full,shared,shared,full,full,shared,shared,full,full,shared,shared,full,full,shared,shared,full,full,shared,shared,full",
+  "ssmax_scaling": true,
+  "topk": 2048
+ },
+ "head_dim": 128,
+ "hidden_dim": 24576,
+ "kv_lora_rank": 512,
+ "lerope": true,
+ "llama_4_scaling": null,
+ "max_position_embeddings": 1048576,
+ "moe": {
+  "expert_hidden_dim": 6144,
+  "expert_model_parallel": 1,
+  "expert_parallel": 1,
+  "first_k_dense_replace": 1,
+  "num_expert_groups": 1,
+  "num_expert_groups_per_tok": 1,
+  "num_experts": 128,
+  "num_experts_per_tok": 4,
+  "num_shared_experts": 1,
+  "route_every_n": 1,
+  "routed_scale": 1.0
+ },
+ "mtp": {
+  "depth": 3,
+  "dspark": {
+   "draft_input": "position_specific",
+   "head_type": "rnn",
+   "markov_rank": 512
+  },
+  "n_layers": 3,
+  "norm_strategy": "eagle",
+  "ragged_attention": "2048,2048,2048",
+  "target_activation_layers": "1,18,36,54,71"
+ },
+ "n_heads": 64,
+ "n_kv_heads": 64,
+ "n_layers": 72,
+ "nope": "rope,rope,rope,nope",
+ "norm_eps": 1e-05,
+ "q_lora_rank": null,
+ "qk_nope_head_dim": 64,
+ "qk_rope_head_dim": 64,
+ "quantization_config": {
+  "group_size": 16,
+  "quant_algo": "MIXED_PRECISION",
+  "quant_method": "modelopt"
+ },
+ "ragged_attention": null,
+ "rope_theta": 10000.0,
+ "softmax_tanh_gating": 30.0,
+ "ssmax_scaling": true,
+ "tied_embeddings": false,
+ "v_head_dim": 128,
+ "vision_encoder": {
+  "adapter_bias": false,
+  "add_pre_mm_projector_layer_norm": true,
+  "hidden_size": 2048,
+  "image_break_token_id": 12,
+  "image_end_token_id": 13,
+  "image_size": 1540,
+  "image_token_id": 10,
+  "intermediate_size": 6144,
+  "max_image_size": 1540,
+  "mm_projector_id": "patch_merge",
+  "num_attention_heads": 16,
+  "num_channels": 3,
+  "num_hidden_layers": 30,
+  "patch_size": 14,
+  "rope_theta": 10000.0,
+  "spatial_merge_size": 2
+ },
+ "vocab_size": 204800,
+ "yarn": {
+  "alpha": 1,
+  "apply_scale": false,
+  "beta": 32,
+  "factor": 2048,
+  "original_max_position_embeddings": 512
+ }
+}

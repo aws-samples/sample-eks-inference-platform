@@ -34,6 +34,8 @@ WEIGHT_BYTES = {
     # 0.5 for consistency with the other 4-bit labels (the 15% overhead pad
     # in estimate_vram absorbs the scale factors).
     "mxfp4": 0.5,
+    # NVIDIA's FP4: 4-bit elements + an FP8 scale per 16 (+ one per tensor).
+    "nvfp4": 0.5,
 }
 
 # Bytes per element for KV cache.
@@ -392,6 +394,9 @@ QUANT_MIN_COMPUTE_CAPABILITY = {
     # gpt_oss_mxfp4 path requires cc >= 8.0); Blackwell (cc 10.0) executes it
     # natively on FP4 tensor cores.
     "mxfp4": "8.0",
+    # NVFP4: native on Blackwell; elsewhere vLLM runs it weight-only through
+    # Marlin (cc >= 8.0), like MXFP4.
+    "nvfp4": "8.0",
 }
 
 # Same table for KV cache dtypes.

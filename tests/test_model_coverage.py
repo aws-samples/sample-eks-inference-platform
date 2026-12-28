@@ -93,7 +93,15 @@ class TestServingTiers:
     def test_the_old_image_field_is_kept_unchanged(self, name):
         old = _rgd(name, subprocess.run(["git", "show", f"v2026.12.1:{RGDS[name].relative_to(ROOT)}"],
                                          capture_output=True, text=True, check=True, cwd=ROOT).stdout)
-        assert _rgd(name)["spec"]["schema"]["spec"]["vllmImage"] == old["spec"]["schema"]["spec"]["vllmImage"]
+        # The field stays; the tag in its default moves with every vLLM update.
+        now, then = (r["spec"]["schema"]["spec"]["vllmImage"].rpartition(":") for r in (_rgd(name), old))
+        assert now[0] == then[0] and re.fullmatch(r"v\d+\.\d+\.\d+(\.post\d+)?", now[2])
+
+    def test_the_default_image_is_the_platforms(self):
+        """One vLLM version: the kinds' fallback is Terraform's vllm_image_tag."""
+        tf = (ROOT / "terraform/30.eks/30.cluster/locals.tf").read_text(encoding="utf-8")
+        tag = re.search(r'vllm_image_tag\s*=\s*"([^"]+)"', tf).group(1)
+        assert {_rgd(n)["spec"]["schema"]["spec"]["vllmImage"].rpartition(":")[2] for n in RGDS} == {tag}
 
     @pytest.mark.parametrize("name", RGDS)
     def test_a_models_image_wins_over_the_platforms(self, name):

@@ -158,10 +158,19 @@ def layout_for(recipe: Recipe, gpu: str, total_gpus: int, tp_pin: int | None = N
     return layout if layout.gpus == total_gpus else replace(layout, dp=layout.dp * (total_gpus // layout.gpus))
 
 
+# Catalog labels whose EC2 GPU name (DescribeInstanceTypes GpuInfo) is not
+# their first word.
+_EC2_GPU_NAMES = {"RTX PRO 6000": "RTX PRO Server 6000", "RTX PRO 4500": "RTX PRO 4500"}
+
+
 def gpu_name(catalog_gpu: str) -> str:
     """Karpenter's karpenter.k8s.aws/instance-gpu-name for a catalog GPU label:
-    EC2's GPU name, lower case ("H200 141GB" -> "h200", "B300 288GB" -> "b300")."""
-    return catalog_gpu.split()[0].lower()
+    EC2's GPU name, lower case, spaces as dashes, as Karpenter writes it
+    ("H200 141GB" -> "h200", "RTX PRO 6000" -> "rtx-pro-server-6000";
+    tests/test_karpenter_gpu_names.py)."""
+    ec2 = next((name for label, name in _EC2_GPU_NAMES.items() if catalog_gpu.startswith(label)),
+               catalog_gpu.split()[0])
+    return ec2.replace(" ", "-").lower()
 
 
 def documented_gpus(recipe: "Recipe | None") -> tuple[str, ...]:

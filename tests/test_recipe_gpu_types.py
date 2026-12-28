@@ -51,6 +51,13 @@ def _affinities(name: str) -> list:
     return found
 
 
+# The node's largest GPU count (spec.maxGpusPerNode, test_max_gpus_per_node.py): the kinds
+# whose manifests carry new-model's list of GPU types.
+GPUS_PER_NODE = ('(schema.spec.?maxGpusPerNode.orValue(0) > 0 ? [{"key": "karpenter.k8s.aws/instance-gpu-count", '
+                 '"operator": "Lt", "values": [string(schema.spec.?maxGpusPerNode.orValue(0) + 1)]}] : [])')
+WITH_GPUS_PER_NODE = ("vllm-endpoint", "llmd-endpoint", "multinode-endpoint")
+
+
 class TestServingKinds:
     @pytest.mark.parametrize("name", RGDS)
     def test_the_field(self, name):
@@ -61,8 +68,9 @@ class TestServingKinds:
     def test_the_memory_floor_and_the_gpu_types(self, name):
         terms = _affinities(name)
         assert terms
+        tail = " + " + GPUS_PER_NODE if name in WITH_GPUS_PER_NODE else ""
         for t in terms:
-            assert t == [{"matchExpressions": "${[" + FLOOR + "] + " + GPU_TYPES + "}"}]
+            assert t == [{"matchExpressions": "${[" + FLOOR + "] + " + GPU_TYPES + tail + "}"}]
 
     def test_without_gpu_names_the_affinity_is_what_it_was(self):
         # What kro rendered from the expression on the live cluster for a model
@@ -154,9 +162,11 @@ class TestNewModel:
         code, out, err = new_model([], ergo(), STOCKHOLM)
         assert code == 0, out + err
         spec = _manifest(out)["spec"]
-        # One type: the recipe's flags depend on it (H200: Marlin; B300: DeepGEMM).
+        # The types that run the manifest as written: the recipe's flags depend
+        # on the type (B300's page differs); B200 renders H200's manifest.
         best = re.search(r"^│  ✓ (\S+)", out, flags=re.M).group(1)
-        assert spec["gpuNames"] == [gpu_name(next(i.gpu for i in catalog.INSTANCES if i.name == best))] == ["h200"]
+        assert gpu_name(next(i.gpu for i in catalog.INSTANCES if i.name == best)) == "h200"
+        assert set(spec["gpuNames"]) == {"h200", "b200"}
         assert "instanceType" not in spec, "Karpenter still chooses the instance"
 
     def test_the_layouts_flags_and_environment_come_with_it(self, new_model):
@@ -181,7 +191,7 @@ class TestNewModel:
     def test_without_a_documented_type_here_the_closest_is_used_and_said(self, new_model):
         # No H200 or B300 here: B200 has B300's compute capability (choice.closeness).
         code, out, _ = new_model([], ergo(), PARIS)
-        assert code == 0 and "gpuNames" not in _manifest(out)["spec"]
+        assert code == 0 and _manifest(out)["spec"]["gpuNames"] == ["b200"]
         text = " ".join(w for w in out.split() if w != "│")
         assert re.search(r"^│  ✓ p6-b200\.48xlarge", out, flags=re.M)
         assert "Ergo's recipe was published for B300 and H200; eu-north-1 offers neither" in text
@@ -202,9 +212,10 @@ class TestNewModel:
         assert spec["gpuNames"] == ["h200"] and "instanceType" not in spec
         assert "gpuNames: [h200]" in err
 
-    def test_a_model_without_a_recipe_is_unchanged(self, new_model):
+    def test_a_model_without_a_recipe_lists_the_types_that_run_it(self, new_model):
+        """70B in bf16 on 2 GPUs: only g7e sells 2-GPU nodes of a GPU that holds it."""
         _, out, _ = new_model([], llama(), STOCKHOLM)
-        assert "gpuNames" not in _manifest(out)["spec"]
+        assert _manifest(out)["spec"]["gpuNames"] == ["rtx-pro-server-6000"]
 
 
 def test_a_group_of_a_recipes_gpu_type_gets_that_types_flags(new_model):

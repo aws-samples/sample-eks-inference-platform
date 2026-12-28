@@ -239,7 +239,7 @@ def build_yaml(model: ModelSpec, vram: VramEstimate, opt: MultiNodeOption,
                args: argparse.Namespace) -> tuple[str, str, str, str]:
     """(name, path, body, commit message) of the MultiNodeEndpoint."""
     from .paths import KIND_DIR, is_valid_hf_model_id, is_valid_model_name
-    from .render import _expand_extra_args, _valid_parser_name, _yaml_scalar, model_name_from_id, tool_call_parser_for
+    from .render import _expand_extra_args, _yaml_scalar, model_name_from_id
 
     name = model_name_from_id(model.model_id)
     if not is_valid_hf_model_id(model.model_id) or not is_valid_model_name(name):
@@ -292,17 +292,12 @@ def build_yaml(model: ModelSpec, vram: VramEstimate, opt: MultiNodeOption,
         lines.append("  streamFromCache: true   # weights streamed from the S3 model cache into GPU memory")
     elif vram.weights_gb * 1.15 > 1000:
         lines.append(f'  hfCacheSize: "{math.ceil(vram.weights_gb * 1.15)}Gi"   # each node stages the whole checkpoint')
-    override = getattr(args, "tool_call_parser", None)
-    if override is not None:
-        parser = "" if override.strip().lower() in ("", "none") else _valid_parser_name(override.strip(), "--tool-call-parser")
-    elif recipe and recipe.tool_call_parser:
-        parser = recipe.tool_call_parser
-    else:
-        parser = tool_call_parser_for(model.architecture, getattr(model, "special_tokens", None))
-    if parser:
-        lines.append(f"  toolCallParser: {parser}")
-    if recipe and recipe.reasoning_parser and REASONING_PARSER_FLAG not in user_flags:
-        lines.append(f"  reasoningParser: {recipe.reasoning_parser}   # from the model's recipe")
+    from .parsers import resolve as resolve_parsers
+    parsers = resolve_parsers(model, recipe, args)
+    if parsers.tool:
+        lines.append(f"  toolCallParser: {parsers.tool}")
+    if parsers.reasoning and REASONING_PARSER_FLAG not in user_flags:
+        lines.append(f"  reasoningParser: {parsers.reasoning}   # {parsers.reasoning_origin}")
     emitted: set[str] = set()
     for fname, value in serving_fields(model, args.quant, args.kv_quant).items():
         if FIELD_FLAGS[fname] not in user_flags:
@@ -324,6 +319,8 @@ def build_yaml(model: ModelSpec, vram: VramEstimate, opt: MultiNodeOption,
         gpu_layout = recipe.layouts.get(inst.gpu) if recipe else None
         extra = [*extra, *recipe_extra_args(recipe, user_flags | emitted, gpu_layout, inst.gpu)]
         env = recipe_env(recipe, gpu_layout, inst.gpu)
+    from .render import _format_flags
+    extra = [*extra, *_format_flags(model, args, extra)]
     if extra:
         lines.append("  extraArgs:   # raw vLLM flags appended to `vllm serve`")
         lines += [f"    - {_yaml_scalar(a)}" for a in extra]

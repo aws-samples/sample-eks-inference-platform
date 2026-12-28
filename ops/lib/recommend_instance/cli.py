@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
+import json
 import math
 import os
 import re
 import sys
 
 from . import __doc__ as _PKG_DOC
-from . import cache, choice, multinode, quotas, speculative
+from . import cache, choice, mistral_params, multinode, quotas, speculative
 from .catalog import INSTANCES, KV_BYTES, TP_DEGREES, WEIGHT_BYTES, nodepool_refusal, set_region_offerings
 from .model import fetch_model
 from .precision import deploy_problem, resolve_weight_quant
@@ -150,6 +152,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-stream", action="store_true",
                    help="Download the weights even when the model is in the S3 model cache "
                         "(default: a cached model is streamed from S3 into GPU memory).")
+    p.add_argument("--use-card-flags", action="store_true",
+                   help="For a model without a recipe: add the vLLM flags its model card's `vllm serve` command "
+                        "passes to extraArgs (only flags vLLM accepts; never --trust-remote-code, which you add "
+                        "with --extra-arg after reading the model's code). Without it they are only shown.")
     p.add_argument("--extra-arg", action="append", default=None, metavar="ARG",
                    dest="extra_arg",
                    help="Append raw token(s) to the endpoint's extraArgs (verbatim to "
@@ -347,6 +353,44 @@ def _launch_check(args, inst, count: int) -> None:
     args.quota_note = quotas.warning(args.quota, inst, count, args.region)
 
 
+def _apply_card(model, recipe, args) -> None:
+    """The model card's serving command (card.py): a note, and with
+    --use-card-flags (no recipe) its flags in extraArgs."""
+    from . import card
+    args.card = card.read(model.model_id, args.hf_token)
+    use = getattr(args, "use_card_flags", False)
+    s = args.card
+    applied = bool(use and recipe is None and (s.flags or s.tool_parser or s.reasoning_parser))
+    if applied:
+        # The card's first: the operator's own --extra-arg wins (vLLM takes the last), and a flag the
+        # operator gave is not repeated.
+        from .recipes import _flag_groups, flag_names
+        from .render import _expand_extra_args
+        own = flag_names(_expand_extra_args(list(args.extra_arg or [])))
+        taken = [t for g in _flag_groups(s.flags) if g[0] not in own for t in g]
+        args.extra_arg = [json.dumps(taken), *(args.extra_arg or [])] if taken else args.extra_arg
+        args.card_parsers = (s.tool_parser, s.reasoning_parser)
+    elif use and recipe is not None:
+        print("  note: --use-card-flags does nothing for a model with a recipe (the recipe's flags apply).",
+              file=sys.stderr)
+    args.card_note = card.note(args.card, recipe, applied=applied)
+
+
+def _no_image_for_hybrid(model, image: str, args):
+    """A Mistral 5 hybrid (NemoChonk) without an image named for it: sized, with
+    a warning that no published vLLM image serves it; never deployed that way
+    (it would restart on its GPU node forever)."""
+    if model.architecture != mistral_params.HYBRID_ARCH or image:
+        return model
+    if args.deploy:
+        sys.exit(f"error: cannot --deploy {model.model_id}: {mistral_params.NO_IMAGE}. Build an image from "
+                 f"that fork and name it: --vllm-image IMAGE.")
+    from dataclasses import replace
+    return replace(model, warnings=[*model.warnings, f"new-model reads and sizes this model, but "
+                                    f"{mistral_params.NO_IMAGE}. To deploy it, build an image from that fork "
+                                    f"and pass --vllm-image IMAGE."])
+
+
 def _cache_decision(model, vram, args) -> tuple[bool, str]:
     """(stream from the S3 cache?, a note for the user). Streams only a model
     whose complete copy is in the cluster's cache bucket."""
@@ -371,6 +415,8 @@ def _with_speculative(opts, recipe, args):
     if not getattr(args, "speculative_on", False):
         return opts
     from dataclasses import replace
+    if speculative.self_drafting(recipe):
+        return [replace(o, speculative=True) for o in opts]      # always on, not priced
     from .throughput import per_user_tok_s, with_speculative
     drafted, acc = speculative.drafted_tokens(recipe.speculative), speculative.accepted(recipe)
     passes = speculative.draft_passes(recipe.speculative)
@@ -393,6 +439,30 @@ def _with_speculative(opts, recipe, args):
         else:
             out.append(o)
     return out
+
+
+def _list_manifest_gpus(model, vram, pick, cands, args, scaling, prices):
+    """Sets args.manifest_gpus (gpu_list.py) and returns the recommendation:
+    the cheapest option the manifest runs on as written. Not with
+    --instance-type (the pin decides), a fleet (each type needs its own
+    replica count) or the disaggregated tier (per-pool layouts)."""
+    args.manifest_gpus, args.manifest_gpu_vram_gb, args.manifest_max_node_gpus = (), None, 0
+    if pick is None or args.instance_type or scaling is not None or pick.group is not None:
+        return pick
+    from . import gpu_list
+    from .render import build_endpoint_yaml, pick_tier, resolve_kind
+    kind = resolve_kind(pick_tier(args, pick.option, None), args, None)
+    if kind == "LLMDDisaggEndpoint":
+        return pick
+    found = gpu_list.same_manifest(kind, model, vram, pick, cands, args, build_endpoint_yaml)
+    args.manifest_gpus, args.manifest_gpu_vram_gb = found.names, found.min_vram_gb
+    opt = found.cheapest.option
+    # A shared (time-sliced) GPU runs on the gpu-shared pool; the llm-d
+    # disaggregated tier is left out above; a group pins its type.
+    shared = kind == "VLLMEndpoint" and opt.total_gpus == 1 and opt.shared_eligible
+    if kind in ("VLLMEndpoint", "LLMDEndpoint") and not shared:
+        args.manifest_max_node_gpus = gpu_list.largest_node(found.names, opt.total_gpus, args.max_price, prices)
+    return found.cheapest
 
 
 def _settle_speculative(best, recipe, args) -> None:
@@ -545,12 +615,23 @@ def main(argv: list[str] | None = None) -> int:
         sys.exit(f"error: --vllm-image {args.vllm_image!r} is not a valid container image reference "
                  f"(expected e.g. vllm/vllm-openai:v0.40.0 or registry.example.com/org/vllm@sha256:...).")
     model = fetch_model(args.model, args.hf_token)
+    if model.recipe_base:
+        from . import vllm_recipes
+        vllm_recipes.register_base(model.model_id, model.recipe_base)
     args.seq, args.max_model_len, too_long = context.resolve(args.seq, model.max_position, model.rope_scaled)
     if too_long:
         sys.exit(f"error: {too_long}")
     if args.avg_context is not None and args.avg_context > model.max_position:
         sys.exit(f"error: --avg-context {args.avg_context:,} is longer than the model's context window "
                  f"({model.max_position:,} tokens).")
+    from . import tasks
+    task = getattr(model, "pipeline_tag", "")
+    not_served = tasks.refusal(model.model_id, task, model.architecture or "")
+    if not_served:
+        sys.exit(not_served)
+    check_task = tasks.warning(model.model_id, task, model.architecture or "")
+    if check_task:
+        model = dataclasses.replace(model, warnings=[*model.warnings, check_task])
     not_generative = _encoder_model(model.architecture or "")
     if not_generative:
         sys.exit(f"error: {model.model_id} is {not_generative} ({model.architecture}). new-model sizes and "
@@ -567,9 +648,12 @@ def main(argv: list[str] | None = None) -> int:
         # The recipe's options are the ones the operator's image accepts.
         from . import vllm_recipes
         recipe = vllm_recipes.for_image(model.model_id, args.vllm_image)
-    unsupported = unsupported_reason(model, args.vllm_image or (recipe.image if recipe else ""))
+    _apply_card(model, recipe, args)
+    image = args.vllm_image or (recipe.image if recipe else "")
+    model = _no_image_for_hybrid(model, image, args)
+    unsupported = unsupported_reason(model, image) if model.architecture != mistral_params.HYBRID_ARCH else ""
     if unsupported:
-        sys.exit(explain(model.model_id, unsupported))
+        sys.exit(explain(model.model_id, unsupported, args.card.image))
     try:
         args.quant = resolve_weight_quant(model, args.quant)
     except ValueError as e:
@@ -709,6 +793,10 @@ def main(argv: list[str] | None = None) -> int:
     if pick is not None and pick.fleet is not None:
         args.target_users = args.users
         scaling = [pick.fleet] + [s for s in fleets if s is not pick.fleet]
+    pick = _list_manifest_gpus(model, vram, pick, cands, args, scaling, prices)
+    if pick is not None:
+        args.choice = (cands, pick, pins)
+        best = pick.option
 
     # A target no option reaches: say so, and what the fastest one gives.
     if best is not None and args.target_tok_s > 0 and best.per_user_tok_s_at_users < args.target_tok_s \

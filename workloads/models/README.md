@@ -190,12 +190,19 @@ model anyway (for example through vLLM's Transformers backend), name it with
 (`auto_map` in `config.json`) runs through vLLM's Transformers backend, so it is not
 stopped. If the registry cannot be read, nothing is checked.
 
-A recipe's flags depend on the GPU type, so a model with a recipe runs on the GPU
-type of the layout `new-model` chose: the manifest sets `gpuNames` (for example
-`[h200]`), and Karpenter picks the instance among those GPUs, Spot or on demand.
-When none of the recipe's GPU types fits or is offered in the region, every type
-that fits stays possible and `new-model` says the layout is untested. An explicit
-`--instance-type` wins; a model without a recipe has no `gpuNames`.
+The manifest pins no instance type. It lists in `gpuNames` every GPU type that runs
+the model exactly as the manifest is written (for example `[h200, b200]`), and
+Karpenter launches the cheapest node available with one of them, Spot or on demand.
+A recipe's flags can depend on the GPU type; a type that needs other flags is not
+listed. When none of the recipe's GPU types fits or is offered in the region,
+`new-model` recommends another and says so.
+
+When a type's small nodes are sold out, Karpenter moves on to larger ones. To limit
+that, pass `--max-price <USD per hour>`: GPU types over the price are not listed, and
+`maxGpusPerNode` keeps the model off larger nodes that cost more. The limit is a GPU
+count, on demand prices, so a node with the same number of GPUs and more CPU can cost
+somewhat more than the price given. When nothing within the limit is available, the
+model waits. An explicit `--instance-type` pins the type instead.
 
 To give one model another serving image, pass `--vllm-image <image>` (written as
 `image` in the manifest). The platform's own image stays the default for every

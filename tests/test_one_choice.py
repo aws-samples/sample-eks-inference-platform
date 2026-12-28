@@ -87,8 +87,19 @@ class TestChoose:
     def test_the_recipes_gpu_first_when_it_pins_the_hardware(self):
         near = cand("p6-b200.48xlarge", 100, 200, level=choice.RECIPE_ARCHITECTURE)
         own = cand("p6-b300.48xlarge", 140, 200, level=choice.RECIPE_GPU)
-        assert choice.choose([near, own], pins=True) is own
-        assert choice.choose([near, own], pins=False) is near          # else the cheapest
+        other = cand("g7e.48xlarge", 33, 150, level=choice.OTHER_GPU)
+        assert choice.choose([near, own, other], pins=True) is own
+        assert choice.choose([near, other], pins=True) is near           # its kernels, before another GPU
+        assert choice.choose([near, own, other], pins=False) is other   # else the cheapest
+
+    def test_one_h100_before_eight_h200_for_a_model_one_gpu_holds(self):
+        """ZAYA1.5-8B and NemoChonk-Nano (2026-12-19): recipes verified on H200, which
+        EC2 sells only as 8 GPUs ($63/hr); one H100 holds either ($6.88/hr)."""
+        h200 = cand("p5en.48xlarge", 63.3, 408, level=choice.RECIPE_GPU)
+        h100 = cand("p5.4xlarge", 6.88, 349, level=choice.RECIPE_ARCHITECTURE)
+        assert choice.choose([h200, h100], pins=True) is h100
+        slow = cand("p5.4xlarge", 6.88, 3, level=choice.RECIPE_ARCHITECTURE, usable=False)
+        assert choice.choose([h200, slow], pins=True) is h200          # unless that one is too slow
 
     def test_one_node_before_a_cheaper_group(self):
         node = cand("p5e.48xlarge", 63, 89, level=choice.RECIPE_GPU)
@@ -208,11 +219,13 @@ class TestTheDeployDoesNotPinTheType:
     """Karpenter launches what the manifest allows: the output says that the
     recommended type is not guaranteed, and how to pin it (the owner asked)."""
 
-    def test_said_with_how_to_pin_it(self, new_model):
+    def test_said_with_the_gpu_types_and_no_pin_suggested(self, new_model):
+        """The operator's decision (2026-12-20): no pin; Karpenter picks from
+        the manifest's GPU types (test_manifest_gpu_list.py)."""
         _, out, _ = new_model([], ergo(), EVERYWHERE)
         text = _text(out)
-        assert "The deploy does not pin p5e.48xlarge: Karpenter launches a node" in text
-        assert "add --instance-type p5e.48xlarge to the --deploy command" in text
+        assert "The deploy does not pin p5e.48xlarge: Karpenter launches the cheapest available node" in text
+        assert "add --instance-type" not in text
 
     def test_pinned_with_instance_type(self, new_model):
         _, out, _ = new_model(["--instance-type", "p5e.48xlarge"], ergo(), EVERYWHERE)
@@ -234,4 +247,4 @@ class TestTheDeployDoesNotPinTheType:
 
     def test_the_llmd_tiers_cannot_pin(self, new_model):
         _, out, _ = new_model(["--tier", "llm-d", "--min-replicas", "0"], llama(), EVERYWHERE)
-        assert "the llm-d tiers cannot pin one" in _text(out)
+        assert "Karpenter launches the cheapest available node with one of the GPU types" in _text(out)

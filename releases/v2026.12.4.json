@@ -1,0 +1,14 @@
+{
+  "version": "v2026.12.4",
+  "previous": "v2026.12.3",
+  "kubernetes": {
+    "supported": [
+      "1.36",
+      "1.37"
+    ],
+    "recommended": "1.37"
+  },
+  "required_tfvars": [],
+  "manual_steps": [],
+  "acknowledged_replacements": []
+}

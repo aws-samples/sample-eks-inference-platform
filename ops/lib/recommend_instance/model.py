@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import http.client
 import json
+import re
 import ssl
 import sys
 import urllib.error
@@ -10,7 +12,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import arch
+from . import arch, mistral_params
 from .catalog import HF_API, HF_RAW_CONFIG, HF_RAW_FILE, HF_RAW_TOKENIZER_CONFIG
 
 
@@ -77,6 +79,13 @@ class ModelSpec:
     # The tokenizer's special tokens (tokenizer_config.json), or None when they
     # could not be read: decides whether a tool-call parser can start.
     special_tokens:          tuple[str, ...] | None = None
+    chat_markers:            tuple[str, ...] | None = None   # parsers.MARKERS in the chat template
+    recipe_base:             str = ""        # the card's base model whose recipe fits (recipe_base)
+    pipeline_tag:            str = ""        # Hugging Face's task for the model
+    # "mistral": the checkpoint is in Mistral's own format (params.json,
+    # consolidated-*.safetensors, tekken.json); vLLM reads it with
+    # --config-format/--tokenizer-mode/--load-format mistral. "": config.json.
+    checkpoint_format:       str = ""
 
 
 def _bits_label(bits: int, is_float: bool) -> str:
@@ -144,6 +153,23 @@ def _modelopt_quantization(model_id: str, token: str | None) -> dict[str, Any] |
     return {"quant_method": "modelopt", "quant_algo": str(q["quant_algo"])}
 
 
+def weight_files(names: list[str]) -> list[str]:
+    """The .safetensors files vLLM loads: those at the top of the repo (gpt-oss
+    ships its weights again under original/). A Mistral repo can hold them
+    twice, as consolidated*.safetensors and as Hugging Face shards; vLLM loads
+    the shards unless the repo has only the consolidated files."""
+    tops = sorted(n for n in names if n.endswith(".safetensors") and "/" not in n)
+    shards = [n for n in tops if not n.startswith("consolidated")]
+    return shards or tops
+
+
+def _checkpoint_facts(model_id: str, token: str | None, files: list[str], num_experts: int):
+    """The checkpoint's parameters by role and its weight format, from its
+    safetensors headers (checkpoint.py); None when they cannot be read."""
+    from . import checkpoint
+    return checkpoint.read_checkpoint(model_id, weight_files(files), token, _SSL_CONTEXT, num_experts)
+
+
 def _checkpoint_bytes(model_id: str, token: str | None) -> int:
     """Size on disk of a checkpoint's weights: the sum of the repo's
     *.safetensors files (what a node downloads and holds), else the safetensors
@@ -151,14 +177,8 @@ def _checkpoint_bytes(model_id: str, token: str | None) -> int:
     GB of files). 0 if unknown."""
     try:
         info = _http_get_json(HF_API.format(model_id) + "?blobs=true", token)
-        # Only the files at the top of the repo: vLLM loads those (gpt-oss also
-        # ships its weights again under original/). A Mistral repo holds the
-        # weights twice, as consolidated*.safetensors (Mistral's format) and as
-        # Hugging Face shards: vLLM loads one of the two.
-        tops = [s for s in info.get("siblings") or []
-                if str(s.get("rfilename", "")).endswith(".safetensors") and "/" not in str(s.get("rfilename"))]
-        shards = [s for s in tops if not str(s["rfilename"]).startswith("consolidated")]
-        files = sum(int(s.get("size") or 0) for s in (shards or tops))
+        chosen = set(weight_files([str(s.get("rfilename", "")) for s in info.get("siblings") or []]))
+        files = sum(int(s.get("size") or 0) for s in info.get("siblings") or [] if s.get("rfilename") in chosen)
         if files > 0:
             return files
     except Exception:
@@ -188,16 +208,33 @@ def _rope_scaled(cfg: dict) -> bool:
         return False
 
 
-def special_tokens(model_id: str, token: str | None) -> tuple[str, ...] | None:
-    """The special tokens the model's tokenizer declares (tokenizer_config.json:
-    added_tokens_decoder and the named bos/eos/... tokens), or None when the
-    file cannot be read (unknown, not "none")."""
+MAX_TEMPLATE_BYTES = 1_000_000       # the largest templates seen are ~20 KB
+
+
+def _http_get_text(url: str, token: str | None, limit: int) -> str | None:
+    """A text file of at most `limit` bytes, or None (absent, too large, unreadable)."""
+    req = urllib.request.Request(url, headers={"User-Agent": "recommend-instance/1.0"})
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
     try:
-        cfg = _http_get_json(HF_RAW_TOKENIZER_CONFIG.format(model_id), token)
-    except Exception:  # noqa: BLE001 - absent, gated or unreachable: unknown
+        with urllib.request.urlopen(req, timeout=15, context=_SSL_CONTEXT) as resp:
+            raw = resp.read(limit + 1)
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
         return None
-    if not isinstance(cfg, dict):
-        return None
+    return raw.decode("utf-8", errors="replace") if len(raw) <= limit else None
+
+
+def _template_text(value) -> str | None:
+    """tokenizer_config.json's chat_template: a string, or a list of named ones."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        parts = [t.get("template") for t in value if isinstance(t, dict) and isinstance(t.get("template"), str)]
+        return "\n".join(parts) if parts else None
+    return None
+
+
+def _tokens_of(cfg: dict) -> tuple[str, ...]:
     found: set[str] = set()
     for entry in (cfg.get("added_tokens_decoder") or {}).values():
         if isinstance(entry, dict) and isinstance(entry.get("content"), str):
@@ -210,44 +247,189 @@ def special_tokens(model_id: str, token: str | None) -> tuple[str, ...] | None:
     return tuple(sorted(found))
 
 
+def tokenizer_facts(model_id: str, token: str | None,
+                    files: set[str]) -> tuple[tuple[str, ...] | None, tuple[str, ...] | None]:
+    """(special tokens, chat-template markers) from tokenizer_config.json and,
+    when that has no template, chat_template.jinja. Either is None when it
+    cannot be read (unknown, not "none"). The template is searched for fixed
+    strings only (parsers.MARKERS), never rendered."""
+    from .parsers import template_markers
+    try:
+        cfg = _http_get_json(HF_RAW_TOKENIZER_CONFIG.format(model_id), token)
+    except Exception:  # noqa: BLE001 - absent, gated or unreachable: unknown
+        cfg = None
+    if not isinstance(cfg, dict):
+        cfg = None
+    template = _template_text(cfg.get("chat_template")) if cfg else None
+    if template is None and "chat_template.jinja" in files:
+        template = _http_get_text(HF_RAW_FILE.format(model_id, "chat_template.jinja"), token, MAX_TEMPLATE_BYTES)
+    return (_tokens_of(cfg) if cfg is not None else None), template_markers(template)
+
+
+def special_tokens(model_id: str, token: str | None) -> tuple[str, ...] | None:
+    """The special tokens the model's tokenizer declares (tokenizer_config.json:
+    added_tokens_decoder and the named bos/eos/... tokens), or None when the
+    file cannot be read (unknown, not "none")."""
+    return tokenizer_facts(model_id, token, set())[0]
+
+
+# A card's base_model this relation names does not share the weights' recipe.
+_NOT_A_RECIPE_BASE = ("adapter", "merge")
+
+
+def _shape(cfg: dict) -> tuple:
+    if isinstance(cfg.get("text_config"), dict):
+        cfg = {**cfg, **cfg["text_config"]}
+    heads = arch._int(cfg, "num_attention_heads", "n_head")
+    return ((cfg.get("architectures") or [""])[0], arch.num_layers(cfg), arch._int(cfg, "hidden_size", "n_embd"),
+            heads, arch._int(cfg, "num_key_value_heads", default=heads), arch._int(cfg, "vocab_size"),
+            arch._int(cfg, "intermediate_size"), arch._int(cfg, "moe_intermediate_size"),
+            arch.moe(cfg, params=1).experts)
+
+
+def recipe_base(model_id: str, info: dict, cfg: dict, token: str | None) -> str:
+    """The model card's base model, when its recipe fits this model: one model
+    with a valid id, not an adapter or a merge, of the same architecture and
+    shape (its own config.json). "" otherwise. The card is external data:
+    nothing but the id is taken from it."""
+    from .paths import is_valid_hf_model_id
+    card = info.get("cardData") if isinstance(info.get("cardData"), dict) else {}
+    base = card.get("base_model")
+    if isinstance(base, list):
+        base = base[0] if len(base) == 1 else None
+    if (not isinstance(base, str) or base == model_id or not is_valid_hf_model_id(base)
+            or card.get("base_model_relation") in _NOT_A_RECIPE_BASE):
+        return ""
+    try:
+        base_cfg = _http_get_json(HF_RAW_CONFIG.format(base), token)
+    except Exception:  # noqa: BLE001 - gated, absent or unreachable: no base
+        return ""
+    if not isinstance(base_cfg, dict) or _shape(base_cfg) != _shape(cfg):
+        return ""
+    return base
+
+
+def _no_config_reason(files: list[str]) -> str:
+    """What a repo without config.json holds, from its file names, and what to do."""
+    names = [f.rsplit("/", 1)[-1] for f in files]
+    if any(n.endswith(".gguf") for n in names):
+        return "it holds GGUF files, a converted copy. Point new-model at the source model the GGUF was made from."
+    if any(n.endswith(".onnx") for n in names):
+        return "it holds ONNX files, a converted copy. Point new-model at the source model it was exported from."
+    return "new-model sizes a model from its config.json (the Hugging Face transformers format)."
+
+
+# Formats the headers name better than a config (two values per byte + scales).
+FP4_FORMATS = ("nvfp4", "mxfp4")
+HEADER_FORMATS = (*FP4_FORMATS, "fp8")
+# A dense model whose checkpoint holds this share or more that no text token
+# reads (a vision tower, lookup tables, draft heads) is sized by what is read.
+_DENSE_UNREAD_SHARE = 0.05
+
+
+def _active_and_experts(cfg: dict[str, Any], params: int, facts, is_moe: bool, num_experts: int,
+                        active_experts: int) -> tuple[int, int]:
+    """(parameters one token reads, 0: all of them; parameters of all routed
+    experts). From the checkpoint's tensors when they were read, else from the
+    config's expert sizes (arch.moe)."""
+    if facts is not None and is_moe and facts.expert_params:
+        return facts.active_params(num_experts, active_experts), facts.expert_params
+    if facts is not None and not is_moe and facts.total_params:
+        unread = facts.lookup_params + facts.side_params
+        return (facts.always_params, 0) if unread >= _DENSE_UNREAD_SHARE * facts.total_params else (0, 0)
+    if not is_moe:
+        return 0, 0
+    moe_facts = arch.moe(cfg, params)
+    return moe_facts.active_params, moe_facts.expert_params
+
+
+def _stop_if_not_served(model_id: str, token: str | None, info: dict | None = None,
+                        architecture: str = "") -> None:
+    """Exit with what the model is when its Hugging Face task is one the
+    platform does not serve (tasks.py); the repo's API entry is read when
+    `info` is not given (it answers for a gated repo too)."""
+    from .tasks import refusal
+    if info is None:
+        try:
+            info = _http_get_json(HF_API.format(model_id), token)
+        except Exception:  # noqa: BLE001 - unknown: the caller says what it knows
+            return
+    if isinstance(info, dict):
+        message = refusal(model_id, str(info.get("pipeline_tag") or ""), architecture)
+        if message:
+            sys.exit(message)
+
+
+def _read_config(model_id: str, token: str | None) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """(config, params.json): the model's config.json, or for a checkpoint in
+    Mistral's own format its params.json as config.json keys (and params.json
+    itself, None otherwise). Exits with what the repo is when it has neither."""
+    try:
+        return _http_get_json(HF_RAW_CONFIG.format(model_id), token), None
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            _stop_if_not_served(model_id, token)
+            sys.exit(f"error: {model_id} was not found on Hugging Face, or it is gated or private "
+                     f"(Hugging Face answers both the same without a token). If it is gated: accept its "
+                     f"terms on huggingface.co, set HF_TOKEN=hf_... and retry.")
+        if e.code != 404:
+            sys.exit(f"error: failed to fetch config.json for {model_id}: {e}")
+    except urllib.error.URLError as e:
+        sys.exit(f"error: network failure fetching {model_id}: {e.reason}")
+    except ValueError:
+        sys.exit(f"error: unexpected reply from Hugging Face for {model_id}: its config.json is not JSON. "
+                 f"Check the model id (org/name).")
+    # No config.json: tell "no such model" from "a model in another format".
+    try:
+        info = _http_get_json(HF_API.format(model_id), token)
+    except Exception:
+        sys.exit(f"error: model {model_id!r} not found on HuggingFace.")
+    files = [str(s.get("rfilename", "")) for s in info.get("siblings") or []]
+    _stop_if_not_served(model_id, token, info)
+    if "params.json" not in files:
+        sys.exit(f"error: {model_id} exists on HuggingFace but has no config.json: {_no_config_reason(files)}")
+    try:
+        params = _http_get_json(HF_RAW_FILE.format(model_id, "params.json"), token)
+    except (urllib.error.URLError, ValueError) as e:
+        sys.exit(f"error: {model_id} is in Mistral's own format, and its params.json could not be read: {e}")
+    if not isinstance(params, dict):
+        sys.exit(f"error: {model_id}: its params.json is not a JSON object.")
+    return mistral_params.to_config(params), params
+
+
+_ARCHITECTURE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")      # a Python class name
+
+
+def _architecture(model_id: str, cfg: dict) -> str:
+    """The config's first architecture, "" when it names none. External data
+    that is written into the manifest: anything but a class name is refused."""
+    names = cfg.get("architectures")
+    if not names:
+        return ""
+    name = names[0] if isinstance(names, list) else None
+    if not isinstance(name, str) or not _ARCHITECTURE.fullmatch(name):
+        sys.exit(f"error: {model_id}: the architecture in its config.json is not a valid name.")
+    return name
+
+
 def fetch_model(model_id: str, token: str | None) -> ModelSpec:
     """Resolve model architecture + parameter count from HuggingFace."""
     print(f"  Fetching {model_id} from HuggingFace...", end="", flush=True,
           file=sys.stderr)
     warnings: list[str] = []
 
-    # 1. config.json — canonical source of architecture.
-    try:
-        cfg = _http_get_json(HF_RAW_CONFIG.format(model_id), token)
-    except urllib.error.HTTPError as e:
-        if e.code == 401:
-            sys.exit(f"error: {model_id} was not found on Hugging Face, or it is gated or private "
-                     f"(Hugging Face answers both the same without a token). If it is gated: accept its "
-                     f"terms on huggingface.co, set HF_TOKEN=hf_... and retry.")
-        if e.code == 404:
-            # Distinguish "model doesn't exist" from "model exists but has no
-            # config.json" (typical for GGUF-only repos, ONNX exports, etc).
-            try:
-                _http_get_json(HF_API.format(model_id), token)
-                sys.exit(
-                    f"error: {model_id} exists on HuggingFace but has no config.json "
-                    f"(typical for GGUF/ONNX/quant-only repos). The recommender needs "
-                    f"the original transformer config — point to the source HF model "
-                    f"instead of the converted artifact."
-                )
-            except Exception:
-                sys.exit(f"error: model {model_id!r} not found on HuggingFace.")
-        sys.exit(f"error: failed to fetch config.json for {model_id}: {e}")
-    except urllib.error.URLError as e:
-        sys.exit(f"error: network failure fetching {model_id}: {e.reason}")
-    except ValueError:
-        sys.exit(f"error: unexpected reply from Hugging Face for {model_id}: its config.json is not JSON. "
-                 f"Check the model id (org/name).")
+    # 1. config.json — canonical source of architecture (params.json for a
+    # checkpoint in Mistral's own format).
+    cfg, mistral = _read_config(model_id, token)
+
+    _architecture(model_id, cfg)        # checked before a nested text config replaces it
 
     # Some multi-modal models nest the text config.
     if "text_config" in cfg and isinstance(cfg["text_config"], dict):
         warnings.append("multi-modal model; using text_config for sizing")
         cfg = {**cfg, **cfg["text_config"]}
+
+    architecture = _architecture(model_id, cfg)
 
     # arch._int: the first key with a positive number (configs write null or
     # leave keys out; both mean "not stated").
@@ -255,8 +437,8 @@ def fetch_model(model_id: str, token: str | None) -> ModelSpec:
     hidden_size  = arch._int(cfg, "hidden_size", "n_embd")
     num_heads    = arch._int(cfg, "num_attention_heads", "n_head")
     if not (num_layers and hidden_size and num_heads):
-        arch_name = (cfg.get("architectures") or ["unknown"])[0]
-        sys.exit(f"error: {model_id} ({arch_name}): its config.json has no attention heads, layers or hidden "
+        _stop_if_not_served(model_id, token, architecture=architecture)
+        sys.exit(f"error: {model_id} ({architecture or 'unknown'}): its config.json has no attention heads, layers or hidden "
                  f"size the sizing needs. new-model sizes attention-based transformer models; state-space "
                  f"models such as Mamba are not supported by its sizing.")
     vocab_size   = arch._int(cfg, "vocab_size", default=32000)
@@ -264,7 +446,6 @@ def fetch_model(model_id: str, token: str | None) -> ModelSpec:
     head_dim     = arch._int(cfg, "head_dim", default=hidden_size // num_heads)
     max_position = arch.context_window(cfg)
     intermediate = arch._int(cfg, "intermediate_size", default=4 * hidden_size)
-    architecture = (cfg.get("architectures") or [""])[0]
 
     # MoE detection (arch.moe knows each family's names, DeepSeek's n_routed_experts too).
     routing        = arch.moe(cfg, params=1)
@@ -274,6 +455,8 @@ def fetch_model(model_id: str, token: str | None) -> ModelSpec:
     # 2. Parameter count — try HF's reported safetensors total first.
     params: int | None = None
     gated = False
+    files: set[str] = set()
+    info: dict[str, Any] = {}
     try:
         info = _http_get_json(HF_API.format(model_id), token)
         gated = info.get("gated") not in (None, False, "false", "")
@@ -305,6 +488,19 @@ def fetch_model(model_id: str, token: str | None) -> ModelSpec:
     except Exception:
         pass
 
+    # The checkpoint itself: its tensors say what one token reads and how the
+    # weights are stored (checkpoint.py). None: sized from the config as before.
+    facts = _checkpoint_facts(model_id, token, sorted(files), num_experts)
+    if facts is not None and facts.total_params > 1_000_000:
+        params = facts.total_params
+
+    # A Mistral-format checkpoint: Hugging Face counts no parameters; its name states them.
+    if not params and mistral is not None and arch.named_total_params(model_id):
+        params = int(arch.named_total_params(model_id))
+        warnings.append("parameter count from the model's name (Hugging Face counts none for this format)")
+
+    params_known = bool(params)       # from Hugging Face or the name, not the estimate below
+
     # 3. Fall back to architectural estimate.
     if not params:
         warnings.append("safetensors param count unavailable; using architectural estimate")
@@ -321,12 +517,30 @@ def fetch_model(model_id: str, token: str | None) -> ModelSpec:
 
     # 4. A checkpoint that is already quantized is sized from its real size.
     ckpt_quant, ckpt_method = checkpoint_quant_from_config(cfg)
-    ckpt_bytes = _checkpoint_bytes(model_id, token) if ckpt_method else 0
+    ckpt_bytes = _checkpoint_bytes(model_id, token) if ckpt_method or mistral is not None else 0
+    if mistral is not None and not ckpt_quant and not params_known:
+        warnings.append("neither Hugging Face nor the name states the parameter count: the checkpoint's "
+                        "precision is unknown; pass --quant with it (e.g. --quant int4)")
+    elif mistral is not None and not ckpt_quant:
+        # No size class in params.json (NemoChonk; Large 4's mixed precision):
+        # the headers' format, else the checkpoint's bits per parameter. vLLM
+        # serves it as stored.
+        stored = facts.weight_format if facts is not None and facts.weight_format in HEADER_FORMATS else ""
+        ckpt_quant = stored or mistral_params.size_class(mistral, ckpt_bytes, params)
+        ckpt_method = ckpt_method or ("mistral" if ckpt_quant else "")
+    if ckpt_method and facts is not None and facts.weight_format in FP4_FORMATS:
+        # A 4-bit float checkpoint the config calls int4 (compressed-tensors,
+        # ModelOpt) or names by its other layers (DeepSeek-V4.1: fp8, its
+        # experts MXFP4): the headers say which.
+        ckpt_quant = facts.weight_format
     if ckpt_method and not ckpt_bytes:
         warnings.append(f"checkpoint is quantized ({ckpt_method}) but its size on disk is unknown; "
                         f"sizing from the parameter count")
 
-    moe_facts = arch.moe(cfg, params)
+    active, experts = _active_and_experts(cfg, params, facts, is_moe, num_experts, active_experts)
+    tokens, markers = tokenizer_facts(model_id, token, files)
+    info = info if isinstance(info, dict) else {}
+    base = recipe_base(model_id, info, cfg, token)
     print(" done.", file=sys.stderr)
     return ModelSpec(
         model_id=model_id,
@@ -347,11 +561,14 @@ def fetch_model(model_id: str, token: str | None) -> ModelSpec:
         checkpoint_quant_method=ckpt_method,
         checkpoint_bytes=ckpt_bytes,
         has_remote_code=bool(cfg.get("auto_map")),
-        special_tokens=special_tokens(model_id, token),
+        special_tokens=tokens,
+        chat_markers=markers,
+        recipe_base=base,
+        pipeline_tag=str(info.get("pipeline_tag") or ""),
         rope_scaled=_rope_scaled(cfg),
         attn=arch.attention(cfg),
-        active_params=int(arch.reconcile_active(moe_facts.active_params, arch.named_active_params(model_id)))
-        if is_moe else 0,
-        expert_params=moe_facts.expert_params if is_moe else 0,
+        active_params=int(arch.reconcile_active(active, arch.named_active_params(model_id))) if active else 0,
+        expert_params=experts,
         gated=gated,
+        checkpoint_format="mistral" if mistral is not None else "",
     )
